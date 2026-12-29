@@ -84,7 +84,7 @@ struct signal_service::impl {
         }
 
         for (std::size_t count = 0; count < config.signals_per_turn &&
-             loop.state() == loop_state::running; ++count) {
+             detail::event_loop_access::running(loop); ++count) {
             signalfd_siginfo info{};
             ssize_t bytes;
             do {
@@ -114,7 +114,7 @@ struct signal_service::impl {
                 snapshot.push_back(it->second);
             }
             for (auto id : snapshot) {
-                if (loop.state() != loop_state::running) {
+                if (!detail::event_loop_access::running(loop)) {
                     break;
                 }
                 auto invoked = subscriptions.dispatch(id, [signal](signal_callback& callback) {
@@ -212,9 +212,8 @@ result<registration> signal_service::subscribe(int signal, signal_callback callb
     if (!data.owns_slot || data.closing) {
         return std::unexpected(make_error_code(runtime_errc::stopped));
     }
-    const auto state = data.loop.state();
-    if (!state || *state == loop_state::stopping || *state == loop_state::stopped) {
-        return std::unexpected(make_error_code(runtime_errc::stopped));
+    if (auto admitted = detail::event_loop_access::admission(data.loop); !admitted) {
+        return std::unexpected(admitted.error());
     }
     if (!callback || !supported_signal(signal) || ::sigismember(&data.managed, signal) != 1) {
         return std::unexpected(make_error_code(runtime_errc::invalid_argument));

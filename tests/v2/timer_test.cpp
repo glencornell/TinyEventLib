@@ -35,7 +35,7 @@ struct timer_backend final : detail::wait_backend {
     result<void> add(registration_id, borrowed_fd, io_events) override { return {}; }
     result<void> update(registration_id, io_events) override { return {}; }
     result<void> retire(registration_id) override { return {}; }
-    result<void> wake() override { return {}; }
+    result<void> attach_wake(borrowed_fd) override { return {}; }
     void shutdown() noexcept override { closed = true; }
 
     result<detail::ready_batch> wait(detail::wait_deadline deadline) override {

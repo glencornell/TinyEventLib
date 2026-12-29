@@ -56,7 +56,9 @@ public:
         registration_id id, borrowed_fd fd, io_events interest) = 0;
     [[nodiscard]] virtual result<void> update(registration_id id, io_events interest) = 0;
     [[nodiscard]] virtual result<ready_batch> wait(wait_deadline deadline) = 0;
-    [[nodiscard]] virtual result<void> wake() = 0;
+    // A private wake fd, not a user registration or callback. Wait returns
+    // even if only this descriptor is readable; the owner drains it.
+    [[nodiscard]] virtual result<void> attach_wake(borrowed_fd fd) = 0;
     // Retire cancelled registrations before reclaiming their callback storage.
     [[nodiscard]] virtual result<void> retire(registration_id id) = 0;
     // Terminal, idempotent cleanup of all backend registrations. Must not
@@ -71,6 +73,8 @@ struct event_loop_access {
         clock_source clock = []() noexcept { return timer_clock::now(); }) {
         return event_loop::create_with_backend(config, std::move(backend), std::move(clock));
     }
+    [[nodiscard]] static bool running(event_loop& loop);
+    [[nodiscard]] static result<void> admission(event_loop& loop);
     [[nodiscard]] static result<registration> register_ready(
         event_loop& loop, io_callback callback);
     [[nodiscard]] static result<registration> watch_internal(

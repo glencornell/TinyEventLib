@@ -18,6 +18,9 @@ jobs:
       matrix:
         toolchain: [gcc-14, clang-19]
         profile: [Debug, Release, Sanitizers]
+        include:
+          - toolchain: clang-19
+            profile: ThreadSanitizer
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,9 +43,13 @@ jobs:
           fi
           build_type="${{ matrix.profile }}"
           sanitizers=OFF
+          thread_sanitizer=OFF
           if [ "$build_type" = Sanitizers ]; then
             build_type=Debug
             sanitizers=ON
+          elif [ "$build_type" = ThreadSanitizer ]; then
+            build_type=Debug
+            thread_sanitizer=ON
           fi
           "$compiler" --version
           cmake -S . -B build \
@@ -51,8 +58,11 @@ jobs:
             -DCMAKE_BUILD_TYPE="$build_type" \
             -DTINYEVENT_BUILD_TESTS=ON \
             -DTINYEVENT_WARNINGS_AS_ERRORS=ON \
-            -DTINYEVENT_ENABLE_SANITIZERS="$sanitizers"
+            -DTINYEVENT_ENABLE_SANITIZERS="$sanitizers" \
+            -DTINYEVENT_ENABLE_THREAD_SANITIZER="$thread_sanitizer"
       - name: Build
         run: cmake --build build --parallel 2
       - name: Test
+        env:
+          TSAN_OPTIONS: halt_on_error=1
         run: ctest --test-dir build --output-on-failure

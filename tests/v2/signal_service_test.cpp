@@ -151,7 +151,7 @@ public:
     result<detail::ready_batch> wait(detail::wait_deadline) override {
         return detail::ready_batch{{id_, io_events::error}};
     }
-    result<void> wake() override { return {}; }
+    result<void> attach_wake(borrowed_fd) override { return {}; }
     result<void> retire(registration_id) override { return {}; }
     void shutdown() noexcept override {}
 private:

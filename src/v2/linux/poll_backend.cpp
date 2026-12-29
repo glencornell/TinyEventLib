@@ -85,8 +85,12 @@ public:
             std::vector<pollfd> descriptors;
             std::vector<registration_id> identities;
             ready_batch batch;
-            descriptors.reserve(watches_.size());
-            identities.reserve(watches_.size());
+            descriptors.reserve(watches_.size() + (wake_ ? 1U : 0U));
+            identities.reserve(descriptors.capacity());
+            if (wake_) {
+                descriptors.push_back(pollfd{wake_.native_handle(), POLLIN, 0});
+                identities.push_back({}); // Reserved internal wake identity.
+            }
             batch.reserve(watches_.size());
             for (const auto& [id, entry] : watches_) {
                 descriptors.push_back(entry);
@@ -118,7 +122,11 @@ public:
                 }
                 for (std::size_t i = 0; i < descriptors.size(); ++i) {
                     const auto events = typed_events(descriptors[i].revents);
-                    if (any(events)) {
+                    if (!identities[i]) {
+                        if (any(events & (io_events::error | io_events::hangup | io_events::invalid))) {
+                            return std::unexpected(std::make_error_code(std::errc::io_error));
+                        }
+                    } else if (any(events)) {
                         batch.push_back({identities[i], events});
                     }
                 }
@@ -129,9 +137,12 @@ public:
         }
     }
 
-    result<void> wake() override {
-        // Cross-thread wakeup is introduced by TV-10, not silently emulated.
-        return std::unexpected(make_error_code(runtime_errc::unsupported_operation));
+    result<void> attach_wake(borrowed_fd fd) override {
+        if (stopped_ || wake_ || !fd) {
+            return std::unexpected(make_error_code(runtime_errc::invalid_argument));
+        }
+        wake_ = fd;
+        return {};
     }
 
     result<void> retire(registration_id id) override {
@@ -142,11 +153,13 @@ public:
     void shutdown() noexcept override {
         stopped_ = true;
         watches_.clear();
+        wake_ = {};
     }
 
 private:
     const poll_function poll_call_;
     bool stopped_{false};
+    borrowed_fd wake_;
     std::map<registration_id, pollfd> watches_;
 };
 

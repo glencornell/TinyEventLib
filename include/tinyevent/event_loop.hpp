@@ -6,6 +6,7 @@
 #include <tinyevent/registration.hpp>
 #include <tinyevent/result.hpp>
 #include <tinyevent/task.hpp>
+#include <tinyevent/submission_handle.hpp>
 
 #include <cstddef>
 #include <chrono>
@@ -34,7 +35,7 @@ struct event_loop_access;
 }
 
 // Construct and operate on one owner thread. Stop is terminal; create a new
-// loop to restart. Cross-thread submission/stop is a separate capability.
+// loop to restart. Use sender() for cross-thread submission/stop.
 class event_loop final {
 public:
     using clock_type = std::chrono::steady_clock;
@@ -49,6 +50,8 @@ public:
 
     [[nodiscard]] result<loop_state> state() const noexcept;
     [[nodiscard]] result<void> post(task work);
+    // Copy this producer capability before handing work to another thread.
+    [[nodiscard]] submission_handle sender() const noexcept;
     // Borrowed descriptor; retain the returned registration and cancel it
     // via unwatch before closing or replacing the descriptor on the owner thread.
     [[nodiscard]] result<registration> watch(

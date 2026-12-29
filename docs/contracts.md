@@ -158,10 +158,10 @@ execution time or total CPU cycles. This is not a hard real-time guarantee.
 
 run_once never requests a blocking wait. run does not request a blocking wait
 when tasks, ready notifications, due timers, or stop are pending; its idle
-wait has no periodic polling. It is intentionally not yet stoppable from a
-different thread. Linux poll is the default wait implementation; epoll is explicitly selectable. Public
-descriptor watches and timers share one owner-thread scheduling path.
-The later eventfd ticket supplies the cross-thread wake path. The current queue,
+wait has no periodic polling. The separate sender capability supports
+cross-thread post and stop requests. Linux poll is the default wait
+implementation; epoll is explicitly selectable. Public descriptor watches,
+timers and signal delivery share one owner-thread scheduling path. The current queue,
 registration map, deadline table, and ready batches may allocate; the bounded
 steady-state profile will be measured and developed separately.
 
@@ -210,8 +210,8 @@ INT_MAX, continuing if a distant deadline is not yet reached. EINTR retries
 with the remaining deadline (or yields when expired); other syscall failures
 preserve errno and stop the loop. Kernel waiting never executes application
 callbacks. The current poll backend snapshots descriptor and identity
-arrays for each wait and may allocate. Cross-thread wake is not implemented
-until TV-10.
+arrays for each wait and may allocate. Both backends include a private
+eventfd wake source independent of user registration capacity.
 
 
 ## Monotonic timers (TV-07)
@@ -329,3 +329,50 @@ POSIX disposition on mask restoration. The application must arrange
 quiescence or a suitable prior disposition/mask before close. The service
 neither installs handlers nor attempts to consume another thread's
 thread-directed pending signals.
+
+
+## Cross-thread submission and wake-up (TV-10)
+
+`event_loop::sender()` returns a copyable `submission_handle`, backed by a
+weak reference to the shared submission state. A previously obtained handle
+can be used by a worker without accessing or retaining the loop itself and
+can safely outlive it. Use independent handle copies; concurrent mutation of
+the same handle object is not supported. The original loop post/stop,
+registration and run methods remain owner-thread operations. The sender
+offers `post(task)` and `request_stop()`; a dead or stopped sender rejects
+post with stopped, and repeated stop requests succeed idempotently.
+
+A single bounded FIFO and mutex serialize admission and stop. Queue capacity
+counts unclaimed tasks. An accepted post becomes one queued callback, never
+inline execution, and can still be discarded by terminal stop or fail-stop.
+An empty callback, exhausted capacity, stopping or closed admission returns
+the corresponding typed error. A successful stop request closes admission
+immediately under the mutex; the owner observes the request before dispatch
+claims (including individual signal callbacks), finishes any work already
+claimed and discards the remaining queue. A racing request may occur just
+after the owner's claim check, in which case that callback is allowed to
+finish. State queries describe the owner-observed loop state. There is no
+guarantee of interrupting a blocking application callback. A terminal stop
+before first run is observed without blocking.
+
+The state owns an EFD_NONBLOCK | EFD_CLOEXEC eventfd; both poll and epoll
+monitor it as a private wake source and do not count it against user watch
+capacity. An empty-to-nonempty transition writes a wake; a stop request also
+writes. EINTR is retried, and EAGAIN on write denotes a wake already
+pending. A failed wake on post rolls the admission back; stop wake failures
+are returned and the stop flag remains set. The owner checks pending work
+before waiting, drains eventfd before claiming a bounded task snapshot,
+and never waits while a prior readiness batch or runnable work is pending.
+A producer racing the decision to wait either observes a nonempty queue or
+writes a wake. There is no fixed-period polling or additional worker thread.
+
+No application callback or callback-capture destruction executes under the
+queue mutex. Queue entries are moved out for dispatch, and shutdown detaches
+unclaimed entries before releasing their captures. Admission closes first,
+the loop shuts down its backend, and only then is eventfd closed under the
+same mutex used for producer writes. An in-flight sender operation retains
+only the shared submission state, not a raw loop pointer. The queue uses
+ordinary allocating standard-library containers; low-allocation/bounded
+steady-state performance is still a separate verification work package.
+CI includes a dedicated Clang ThreadSanitizer profile in addition to
+Debug, Release and ASan/UBSan for both compilers.

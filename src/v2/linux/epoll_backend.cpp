@@ -121,10 +121,11 @@ public:
             return std::unexpected(make_error_code(runtime_errc::stopped));
         }
         try {
-            if (groups_.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            const auto sources = groups_.size() + (wake_ ? 1U : 0U);
+            if (sources > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
                 return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
             }
-            std::vector<epoll_event> native(std::max<std::size_t>(1, groups_.size()));
+            std::vector<epoll_event> native(std::max<std::size_t>(1, sources));
             ready_batch ready;
             while (true) {
                 const int count = wait_call_(epoll_.native_handle(), native.data(),
@@ -144,6 +145,12 @@ public:
                 }
                 for (int index = 0; index < count; ++index) {
                     const auto& occurrence = native[static_cast<std::size_t>(index)];
+                    if (occurrence.data.u64 == 0) {
+                        if ((occurrence.events & (EPOLLERR | EPOLLHUP)) != 0) {
+                            return std::unexpected(std::make_error_code(std::errc::io_error));
+                        }
+                        continue; // Wake source, never application readiness.
+                    }
                     const auto found = groups_.find(occurrence.data.u64);
                     if (found == groups_.end()) {
                         continue; // Stale group token, never a reused fd number.
@@ -183,13 +190,31 @@ public:
         return changed;
     }
 
-    result<void> wake() override {
-        return std::unexpected(make_error_code(runtime_errc::unsupported_operation));
+    result<void> attach_wake(borrowed_fd fd) override {
+        if (!epoll_ || wake_ || !fd) {
+            return std::unexpected(make_error_code(runtime_errc::invalid_argument));
+        }
+        epoll_event event{};
+        event.events = EPOLLIN;
+        event.data.u64 = 0;
+        int outcome;
+        do {
+            outcome = ::epoll_ctl(epoll_.native_handle(), EPOLL_CTL_ADD, fd.native_handle(), &event);
+        } while (outcome == -1 && errno == EINTR);
+        result<void> installed;
+        if (outcome == -1) {
+            installed = std::unexpected(system_error_from_errno(errno));
+        }
+        if (installed) {
+            wake_ = fd;
+        }
+        return installed;
     }
 
     void shutdown() noexcept override {
         (void)epoll_.reset();
         groups_.clear();
+        wake_ = {};
     }
 
 private:
@@ -216,6 +241,7 @@ private:
     unique_fd epoll_;
     const epoll_wait_function wait_call_;
     group_map groups_;
+    borrowed_fd wake_;
     std::uint64_t next_token_{1};
 };
 

@@ -3,11 +3,11 @@
 #include <tinyevent/detail/linux/poll_backend.hpp>
 #include <tinyevent/detail/linux/epoll_backend.hpp>
 #include <tinyevent/detail/registration_registry.hpp>
+#include <tinyevent/detail/submission_state.hpp>
 #include <tinyevent/detail/wait_backend.hpp>
 
 #include <algorithm>
 #include <chrono>
-#include <deque>
 #include <exception>
 #include <map>
 #include <new>
@@ -23,15 +23,15 @@ struct event_loop::impl {
     };
 
     impl(loop_config config_, std::unique_ptr<detail::wait_backend> backend_,
-         detail::clock_source clock_)
+         detail::clock_source clock_, std::shared_ptr<detail::submission_state> submission_)
         : config(config_), backend(std::move(backend_)), clock(std::move(clock_)),
-          readiness(config.registration_capacity), timers(config.registration_capacity) {}
+          submission(std::move(submission_)), readiness(config.registration_capacity), timers(config.registration_capacity) {}
 
     const loop_config config;
     const std::thread::id owner{std::this_thread::get_id()};
     std::unique_ptr<detail::wait_backend> backend;
     detail::clock_source clock;
-    std::deque<task> queue;
+    std::shared_ptr<detail::submission_state> submission;
     detail::registration_registry<detail::ready_callback> readiness;
     detail::registration_registry<timer_entry> timers;
     std::multimap<std::chrono::steady_clock::time_point, registration_id> deadlines;
@@ -51,8 +51,9 @@ struct event_loop::impl {
             return;
         }
         state = loop_state::stopped;
+        submission->begin_stop();
         backend->shutdown();
-        queue.clear();
+        submission->close();
         deadlines.clear();
         pending_ready.clear();
         ready_index = 0;
@@ -64,15 +65,15 @@ struct event_loop::impl {
         }
     }
 
-    [[nodiscard]] result<void> admit() const noexcept {
+    [[nodiscard]] result<void> admit() const {
         if (!on_owner()) {
             return std::unexpected(make_error_code(runtime_errc::wrong_thread));
         }
-        if (state == loop_state::stopping) {
-            return std::unexpected(make_error_code(runtime_errc::stopping));
-        }
         if (state == loop_state::stopped) {
             return std::unexpected(make_error_code(runtime_errc::stopped));
+        }
+        if (state == loop_state::stopping || submission->stop_requested()) {
+            return std::unexpected(make_error_code(runtime_errc::stopping));
         }
         return {};
     }
@@ -98,11 +99,21 @@ struct event_loop::impl {
         return {};
     }
 
+    [[nodiscard]] bool keep_running() {
+        if (state == loop_state::running && submission->stop_requested()) {
+            state = loop_state::stopping;
+        }
+        return state == loop_state::running;
+    }
+
     [[nodiscard]] result<void> turn(bool nonblocking) {
+        if (!keep_running()) {
+            return {};
+        }
         if (auto retired = retire(); !retired) {
             return retired;
         }
-        if (state != loop_state::running) {
+        if (!keep_running()) {
             return {};
         }
 
@@ -110,7 +121,7 @@ struct event_loop::impl {
         // take another potentially blocking wait while ready work is pending.
         if (ready_index == pending_ready.size()) {
             detail::wait_deadline deadline;
-            if (nonblocking || !queue.empty()) {
+            if (nonblocking || submission->pending() != 0) {
                 deadline = clock();
             } else if (!deadlines.empty()) {
                 deadline = deadlines.begin()->first;
@@ -123,11 +134,20 @@ struct event_loop::impl {
             ready_index = 0;
         }
 
+        // Consume the coalesced wake before claiming the bounded task snapshot.
+        if (auto drained = submission->drain_wake(); !drained) {
+            return drained;
+        }
+        if (!keep_running()) {
+            return {};
+        }
         // Task arrivals during the task batch wait for the next turn.
-        const auto limit = std::min(config.tasks_per_turn, queue.size());
-        for (std::size_t i = 0; i < limit && state == loop_state::running; ++i) {
-            task work = std::move(queue.front());
-            queue.pop_front();
+        const auto limit = std::min(config.tasks_per_turn, submission->pending());
+        for (std::size_t i = 0; i < limit && keep_running(); ++i) {
+            task work = submission->claim();
+            if (!work) {
+                break;
+            }
             auto invoked = detail::invoke_callback(work);
             if (!invoked) {
                 return std::unexpected(invoked.error());
@@ -136,7 +156,7 @@ struct event_loop::impl {
 
         const auto ready_limit = std::min(config.readiness_per_turn,
                                           pending_ready.size() - ready_index);
-        for (std::size_t i = 0; i < ready_limit && state == loop_state::running; ++i) {
+        for (std::size_t i = 0; i < ready_limit && keep_running(); ++i) {
             const auto notification = pending_ready[ready_index++];
             if (!notification.id) {
                 continue; // A successful interest update invalidated this snapshot.
@@ -154,7 +174,7 @@ struct event_loop::impl {
         // advances beyond callback completion, preserving its original phase.
         const auto now = clock();
         for (std::size_t i = 0; i < config.timers_per_turn &&
-             state == loop_state::running && !deadlines.empty() &&
+             keep_running() && !deadlines.empty() &&
              deadlines.begin()->first <= now; ++i) {
             auto deadline = deadlines.extract(deadlines.begin());
             const auto id = deadline.mapped();
@@ -168,7 +188,7 @@ struct event_loop::impl {
                 timers.cancel(id);
                 return std::unexpected(invoked.error());
             }
-            if (*invoked && period && timers.live(id) && state == loop_state::running) {
+            if (*invoked && period && timers.live(id) && keep_running()) {
                 const auto next = detail::next_periodic_deadline(
                     previous, std::max(now, clock()), *period);
                 if (!next) {
@@ -183,6 +203,7 @@ struct event_loop::impl {
                 timers.cancel(id);
             }
         }
+        (void)keep_running();
         return retire();
     }
 };
@@ -227,7 +248,16 @@ result<std::unique_ptr<event_loop>> event_loop::create_with_backend(
         return std::unexpected(make_error_code(runtime_errc::invalid_argument));
     }
     try {
-        auto data = std::make_unique<impl>(config, std::move(backend), std::move(clock));
+        auto submission = detail::submission_state::create(config.task_capacity);
+        if (!submission) {
+            return std::unexpected(submission.error());
+        }
+        auto attached = backend->attach_wake((*submission)->wake_descriptor());
+        if (!attached) {
+            return std::unexpected(attached.error());
+        }
+        auto data = std::make_unique<impl>(config, std::move(backend), std::move(clock),
+                                          std::move(*submission));
         return std::unique_ptr<event_loop>{new event_loop(std::move(data))};
     } catch (const std::bad_alloc&) {
         return std::unexpected(make_error_code(runtime_errc::allocation_failed));
@@ -245,18 +275,11 @@ result<void> event_loop::post(task work) {
     if (auto admitted = data_->admit(); !admitted) {
         return admitted;
     }
-    if (!work) {
-        return std::unexpected(make_error_code(runtime_errc::invalid_argument));
-    }
-    if (data_->queue.size() >= data_->config.task_capacity) {
-        return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
-    }
-    try {
-        data_->queue.push_back(std::move(work));
-        return {};
-    } catch (const std::bad_alloc&) {
-        return std::unexpected(make_error_code(runtime_errc::allocation_failed));
-    }
+    return sender().post(std::move(work));
+}
+
+submission_handle event_loop::sender() const noexcept {
+    return submission_handle{data_->submission};
 }
 
 result<registration> event_loop::watch(
@@ -300,8 +323,13 @@ result<registration> detail::event_loop_access::watch_internal(
 }
 
 result<void> event_loop::unwatch(registration& handle) {
-    if (auto admitted = data_->admit(); !admitted) {
-        return admitted;
+    // Detachment is cleanup, not admission. Allow it during stopping before
+    // the owner shuts down the backend.
+    if (!data_->on_owner()) {
+        return std::unexpected(make_error_code(runtime_errc::wrong_thread));
+    }
+    if (data_->state == loop_state::stopped) {
+        return std::unexpected(make_error_code(runtime_errc::stopped));
     }
     if (!data_->readiness.owns(handle)) {
         return std::unexpected(make_error_code(runtime_errc::invalid_registration));
@@ -360,6 +388,9 @@ result<void> event_loop::execute(bool single_turn) {
     try {
         do {
             outcome = data_->turn(single_turn);
+            if (outcome) {
+                (void)data_->keep_running();
+            }
         } while (outcome && !single_turn && data_->state == loop_state::running);
     } catch (const std::bad_alloc&) {
         outcome = std::unexpected(make_error_code(runtime_errc::allocation_failed));
@@ -387,6 +418,7 @@ result<void> event_loop::stop() {
         data_->finish_stop();
         break;
     case loop_state::running:
+        data_->submission->begin_stop();
         data_->state = loop_state::stopping;
         break;
     case loop_state::stopping:
@@ -394,6 +426,14 @@ result<void> event_loop::stop() {
         break;
     }
     return {};
+}
+
+result<void> detail::event_loop_access::admission(event_loop& loop) {
+    return loop.data_->admit();
+}
+
+bool detail::event_loop_access::running(event_loop& loop) {
+    return loop.data_->keep_running();
 }
 
 result<registration> detail::event_loop_access::register_ready(

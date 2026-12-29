@@ -12,6 +12,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(TINYEVENT_BUILD_TESTS "Build TinyEventLib's dependency-free tests" ${PROJECT_IS_TOP_LEVEL})
 option(TINYEVENT_WARNINGS_AS_ERRORS "Treat project warnings as errors" OFF)
 option(TINYEVENT_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(TINYEVENT_ENABLE_THREAD_SANITIZER "Enable ThreadSanitizer" OFF)
+if(TINYEVENT_ENABLE_SANITIZERS AND TINYEVENT_ENABLE_THREAD_SANITIZER)
+    message(FATAL_ERROR "ThreadSanitizer cannot be combined with ASan/UBSan in this build.")
+endif()
 
 find_package(Threads REQUIRED)
 include(cmake/CheckCxx23.cmake)
@@ -20,6 +24,7 @@ include(cmake/Development.cmake)
 add_library(tinyevent
     src/v2/result.cpp
     src/v2/registration.cpp
+    src/v2/submission_handle.cpp
     src/v2/event_loop.cpp
     src/v2/linux/unique_fd.cpp
     src/v2/linux/poll_backend.cpp

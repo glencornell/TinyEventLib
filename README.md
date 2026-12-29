@@ -29,6 +29,7 @@ ctest --test-dir build --output-on-failure
 Use `-DTINYEVENT_BUILD_TESTS=OFF` when embedding the library or when tests
 are not needed. `-DTINYEVENT_WARNINGS_AS_ERRORS=ON` enables strict project
 warnings; `-DTINYEVENT_ENABLE_SANITIZERS=ON` instruments supported GNU/Clang builds.
+Use `-DTINYEVENT_ENABLE_THREAD_SANITIZER=ON` separately for ThreadSanitizer.
 
 The public CMake target is `tinyevent::tinyevent`. The canonical namespace is
 `tinyevent`; `#include <tinyevent/tv.hpp>` opts into the shorthand `tv`.
@@ -37,8 +38,9 @@ Version 1 source, tests and examples are not part of this build. They remain
 temporarily in the branch for reference until their replacements are covered,
 and will remain available in Git history. No compatibility layer is planned.
 The new event loop supports owner-thread task submission, bounded dispatch,
-Linux poll/epoll descriptor watches, and monotonic one-shot and phase-preserving
-periodic timers. Cross-thread submission will arrive in a subsequent work package. See the
+Linux poll/epoll descriptor watches, monotonic one-shot and phase-preserving
+periodic timers, coordinated signalfd signal delivery, and eventfd-backed
+thread-safe submission and cooperative stop handles. See the
 [API contracts](docs/contracts.md) for current behavior and limitations.
 
 Linux is the sole v2 implementation target. No io_uring support is planned.
