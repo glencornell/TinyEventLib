@@ -125,9 +125,27 @@ public:
         }
     }
 
+    // Internal owner-thread-only queries and cancellation by stable identity.
+    [[nodiscard]] bool live(registration_id id) const noexcept {
+        const auto it = records_.find(id);
+        return it != records_.end() && it->second.state->live();
+    }
+
+    void cancel(registration_id id) noexcept {
+        const auto it = records_.find(id);
+        if (it != records_.end()) {
+            it->second.state->cancel();
+        }
+    }
+
     // Called after dispatch and backend retirement. Detach nodes before
     // destroying callback captures; their destructors may cancel other handles.
     [[nodiscard]] result<std::size_t> collect_retired() {
+        return collect_retired([](registration_id) -> result<void> { return {}; });
+    }
+
+    template<typename Retire>
+    [[nodiscard]] result<std::size_t> collect_retired(Retire&& retire) {
         if (!on_owner_thread()) {
             return std::unexpected(make_error_code(runtime_errc::wrong_thread));
         }
@@ -137,6 +155,10 @@ public:
         record_map retired;
         for (auto it = records_.begin(); it != records_.end();) {
             if (!it->second.state->live()) {
+                auto outcome = std::invoke(retire, it->first);
+                if (!outcome) {
+                    return std::unexpected(outcome.error());
+                }
                 auto node = records_.extract(it++);
                 retired.insert(std::move(node));
             } else {

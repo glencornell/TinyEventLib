@@ -116,3 +116,54 @@ Cancelled registrations awaiting retirement occupy capacity until reclaimed.
 The registry is an internal foundation, not a public event loop; the next
 runtime ticket integrates it with readiness, timers, backend retirement,
 dispatch budgets, and fail-stop callback-error policy.
+
+## Event loop core (TV-05)
+
+`event_loop::create(loop_config)` returns explicit unique ownership of a
+noncopyable, nonmovable loop. The creating thread is the owner. State queries,
+post, run, run_once, and stop reject non-owner threads without accessing
+mutable dispatcher state. Destruction must not race any operation or take
+place inside a callback; a wrong-thread destruction after synchronized
+handoff is not a substitute for owner-thread stop.
+
+- **ready:** accepts tasks and registrations; run/run_once can start.
+- **running:** executes callbacks only on the owner thread; owner posting
+  and registration remain permitted, but nested execution fails with
+  reentrant_dispatch.
+- **stopping:** a callback requested stop. No new work is accepted, and no
+  further callbacks are dispatched after the active callback returns.
+- **stopped:** terminal; stop is idempotent, admissions and execution are
+  rejected. Queued but unexecuted tasks are discarded, outstanding
+  registrations invalidated, and the backend shut down. A new loop is
+  required to restart.
+
+A backend or callback failure also stops the loop and returns the original
+error to the caller of run/run_once. A successful run_once returns to ready
+unless stop was requested. User callbacks never run inside the wait backend.
+
+A turn retires cancelled registrations, obtains readiness with a monotonic
+absolute deadline (or indefinite idle wait), then processes FIFO tasks,
+readiness notifications, and due timers, in that order, and retires again.
+Each category has an explicit nonzero count budget. Newly posted tasks are
+ineligible until the next turn; a partially consumed readiness batch is
+retained, so readiness is never lost merely because a budget was reached.
+Cancelled/stale readiness tokens are skipped and count toward that category's
+budget. Due one-shot timers are dispatched in deadline order, with equal
+deadlines in admission order; they retire after their callback. A timer
+admitted while a timer callback is running may become eligible within the
+remaining timer budget. Backpressure is explicit: pending tasks have a
+configured capacity, and readiness and timer registries each have a separate
+configured registration capacity. Budgets limit callback counts, not callback
+execution time or total CPU cycles. This is not a hard real-time guarantee.
+
+run_once never requests a blocking wait. run does not request a blocking wait
+when tasks, ready notifications, due timers, or stop are pending; its idle
+wait has no periodic polling. It is intentionally not yet stoppable from a
+different thread. The next readiness ticket replaces the task-only idle wait
+with the Linux poll backend and exposes typed I/O watches. The internal
+readiness and one-shot timer hooks validate common scheduling and retirement
+without exposing provisional I/O or timer APIs. The timer ticket adds public
+scheduling, an injectable clock, and recurring deadline policy. The later
+eventfd ticket supplies the cross-thread wake path. The current queue,
+registration map, deadline table, and ready batches may allocate; the bounded
+steady-state profile will be measured and developed separately.

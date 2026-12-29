@@ -1,0 +1,365 @@
+#include <tinyevent/event_loop.hpp>
+#include <tinyevent/detail/callback.hpp>
+#include <tinyevent/detail/registration_registry.hpp>
+#include <tinyevent/detail/wait_backend.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <exception>
+#include <mutex>
+#include <map>
+#include <new>
+#include <system_error>
+#include <thread>
+#include <utility>
+
+namespace tinyevent {
+namespace {
+
+// The task-only core can wait without spinning, even before descriptor support
+// is added. The poll backend replaces this default in the next I/O ticket.
+class idle_backend final : public detail::wait_backend {
+public:
+    result<detail::ready_batch> wait(detail::wait_deadline deadline) override {
+        try {
+            std::unique_lock lock{mutex_};
+            if (deadline) {
+                cv_.wait_until(lock, *deadline, [this] { return notified_; });
+            } else {
+                cv_.wait(lock, [this] { return notified_; });
+            }
+            notified_ = false;
+            return detail::ready_batch{};
+        } catch (const std::system_error& error) {
+            return std::unexpected(error.code());
+        }
+    }
+
+    result<void> retire(registration_id) override { return {}; }
+    void shutdown() noexcept override {}
+
+    result<void> wake() override {
+        try {
+            {
+                const std::lock_guard lock{mutex_};
+                notified_ = true;
+            }
+            cv_.notify_one();
+            return {};
+        } catch (const std::system_error& error) {
+            return std::unexpected(error.code());
+        }
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    bool notified_{false};
+};
+
+} // namespace
+
+struct event_loop::impl {
+    impl(loop_config config_, std::unique_ptr<detail::wait_backend> backend_)
+        : config(config_), backend(std::move(backend_)),
+          readiness(config.registration_capacity), timers(config.registration_capacity) {}
+
+    const loop_config config;
+    const std::thread::id owner{std::this_thread::get_id()};
+    std::unique_ptr<detail::wait_backend> backend;
+    std::deque<task> queue;
+    detail::registration_registry<detail::ready_callback> readiness;
+    detail::registration_registry<task> timers;
+    std::multimap<std::chrono::steady_clock::time_point, registration_id> deadlines;
+    detail::ready_batch pending_ready;
+    std::size_t ready_index{0};
+    loop_state state{loop_state::ready};
+    bool executing{false};
+
+    [[nodiscard]] bool on_owner() const noexcept {
+        return owner == std::this_thread::get_id();
+    }
+
+    void finish_stop() noexcept {
+        // A captured object's destructor may try to call back into the loop.
+        // Reject any admission or execution before destroying queued tasks.
+        if (state == loop_state::stopped) {
+            return;
+        }
+        state = loop_state::stopped;
+        backend->shutdown();
+        queue.clear();
+        deadlines.clear();
+        pending_ready.clear();
+        ready_index = 0;
+        // Shut down registered callbacks only after active dispatch returned.
+        // Backend shutdown happens before releasing any callback storage.
+        if (on_owner()) {
+            (void)readiness.shutdown();
+            (void)timers.shutdown();
+        }
+    }
+
+    [[nodiscard]] result<void> admit() const noexcept {
+        if (!on_owner()) {
+            return std::unexpected(make_error_code(runtime_errc::wrong_thread));
+        }
+        if (state == loop_state::stopping) {
+            return std::unexpected(make_error_code(runtime_errc::stopping));
+        }
+        if (state == loop_state::stopped) {
+            return std::unexpected(make_error_code(runtime_errc::stopped));
+        }
+        return {};
+    }
+
+    [[nodiscard]] result<void> retire() {
+        // Cancelled timer entries are removed before calculating a wait deadline.
+        for (auto it = deadlines.begin(); it != deadlines.end();) {
+            if (!timers.live(it->second)) {
+                it = deadlines.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        auto timer_result = timers.collect_retired();
+        if (!timer_result) {
+            return std::unexpected(timer_result.error());
+        }
+        auto ready_result = readiness.collect_retired(
+            [this](registration_id id) { return backend->retire(id); });
+        if (!ready_result) {
+            return std::unexpected(ready_result.error());
+        }
+        return {};
+    }
+
+    [[nodiscard]] result<void> turn(bool nonblocking) {
+        if (auto retired = retire(); !retired) {
+            return retired;
+        }
+        if (state != loop_state::running) {
+            return {};
+        }
+
+        // Retain an unfinished ready batch across turns. Do not lose events or
+        // take another potentially blocking wait while ready work is pending.
+        if (ready_index == pending_ready.size()) {
+            detail::wait_deadline deadline;
+            if (nonblocking || !queue.empty()) {
+                deadline = std::chrono::steady_clock::now();
+            } else if (!deadlines.empty()) {
+                deadline = deadlines.begin()->first;
+            }
+            auto ready = backend->wait(deadline);
+            if (!ready) {
+                return std::unexpected(ready.error());
+            }
+            pending_ready = std::move(*ready);
+            ready_index = 0;
+        }
+
+        // Task arrivals during the task batch wait for the next turn.
+        const auto limit = std::min(config.tasks_per_turn, queue.size());
+        for (std::size_t i = 0; i < limit && state == loop_state::running; ++i) {
+            task work = std::move(queue.front());
+            queue.pop_front();
+            auto invoked = detail::invoke_callback(work);
+            if (!invoked) {
+                return std::unexpected(invoked.error());
+            }
+        }
+
+        const auto ready_limit = std::min(config.readiness_per_turn,
+                                          pending_ready.size() - ready_index);
+        for (std::size_t i = 0; i < ready_limit && state == loop_state::running; ++i) {
+            const auto notification = pending_ready[ready_index++];
+            auto invoked = readiness.dispatch(notification.id,
+                [events = notification.events](detail::ready_callback& callback) {
+                    return detail::invoke_callback(callback, events);
+                });
+            if (!invoked) {
+                return std::unexpected(invoked.error());
+            }
+        }
+
+        // This is the minimal one-shot deadline path used to validate core
+        // scheduling. The timer work package adds recurring timers and clock
+        // injection and evaluates the scheduler's data structures.
+        const auto now = std::chrono::steady_clock::now();
+        for (std::size_t i = 0; i < config.timers_per_turn &&
+             state == loop_state::running && !deadlines.empty() &&
+             deadlines.begin()->first <= now; ++i) {
+            const auto id = deadlines.begin()->second;
+            deadlines.erase(deadlines.begin());
+            auto invoked = timers.dispatch(id, [](task& callback) {
+                return detail::invoke_callback(callback);
+            });
+            timers.cancel(id); // One-shot registration, even on callback failure.
+            if (!invoked) {
+                return std::unexpected(invoked.error());
+            }
+        }
+        return retire();
+    }
+};
+
+event_loop::event_loop(std::unique_ptr<impl> data) noexcept
+    : data_(std::move(data)) {}
+
+event_loop::~event_loop() noexcept {
+    // Destruction must not race other operations or occur inside a callback.
+    if (data_->executing) {
+        std::terminate();
+    }
+    data_->finish_stop();
+}
+
+result<std::unique_ptr<event_loop>> event_loop::create(loop_config config) {
+    try {
+        return create_with_backend(config, std::make_unique<idle_backend>());
+    } catch (const std::bad_alloc&) {
+        return std::unexpected(make_error_code(runtime_errc::allocation_failed));
+    } catch (const std::system_error& error) {
+        return std::unexpected(error.code());
+    }
+}
+
+result<std::unique_ptr<event_loop>> event_loop::create_with_backend(
+    loop_config config, std::unique_ptr<detail::wait_backend> backend) {
+    if (!backend || config.task_capacity == 0 || config.tasks_per_turn == 0 ||
+        config.registration_capacity == 0 || config.readiness_per_turn == 0 ||
+        config.timers_per_turn == 0) {
+        return std::unexpected(make_error_code(runtime_errc::invalid_argument));
+    }
+    try {
+        auto data = std::make_unique<impl>(config, std::move(backend));
+        return std::unique_ptr<event_loop>{new event_loop(std::move(data))};
+    } catch (const std::bad_alloc&) {
+        return std::unexpected(make_error_code(runtime_errc::allocation_failed));
+    }
+}
+
+result<loop_state> event_loop::state() const noexcept {
+    if (!data_->on_owner()) {
+        return std::unexpected(make_error_code(runtime_errc::wrong_thread));
+    }
+    return data_->state;
+}
+
+result<void> event_loop::post(task work) {
+    if (auto admitted = data_->admit(); !admitted) {
+        return admitted;
+    }
+    if (!work) {
+        return std::unexpected(make_error_code(runtime_errc::invalid_argument));
+    }
+    if (data_->queue.size() >= data_->config.task_capacity) {
+        return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
+    }
+    try {
+        data_->queue.push_back(std::move(work));
+        return {};
+    } catch (const std::bad_alloc&) {
+        return std::unexpected(make_error_code(runtime_errc::allocation_failed));
+    }
+}
+
+result<void> event_loop::run() {
+    return execute(false);
+}
+
+result<void> event_loop::run_once() {
+    return execute(true);
+}
+
+result<void> event_loop::execute(bool single_turn) {
+    if (!data_->on_owner()) {
+        return std::unexpected(make_error_code(runtime_errc::wrong_thread));
+    }
+    if (data_->executing) {
+        return std::unexpected(make_error_code(runtime_errc::reentrant_dispatch));
+    }
+    if (data_->state == loop_state::stopped) {
+        return std::unexpected(make_error_code(runtime_errc::stopped));
+    }
+    data_->executing = true;
+    data_->state = loop_state::running;
+
+    result<void> outcome;
+    try {
+        do {
+            outcome = data_->turn(single_turn);
+        } while (outcome && !single_turn && data_->state == loop_state::running);
+    } catch (const std::bad_alloc&) {
+        outcome = std::unexpected(make_error_code(runtime_errc::allocation_failed));
+    } catch (const std::system_error& error) {
+        outcome = std::unexpected(error.code());
+    } catch (...) {
+        outcome = std::unexpected(make_error_code(runtime_errc::invalid_state));
+    }
+
+    if (!outcome || data_->state == loop_state::stopping) {
+        data_->finish_stop();
+    } else {
+        data_->state = loop_state::ready;
+    }
+    data_->executing = false;
+    return outcome;
+}
+
+result<void> event_loop::stop() {
+    if (!data_->on_owner()) {
+        return std::unexpected(make_error_code(runtime_errc::wrong_thread));
+    }
+    switch (data_->state) {
+    case loop_state::ready:
+        data_->finish_stop();
+        break;
+    case loop_state::running:
+        data_->state = loop_state::stopping;
+        break;
+    case loop_state::stopping:
+    case loop_state::stopped:
+        break;
+    }
+    return {};
+}
+
+result<registration> detail::event_loop_access::register_ready(
+    event_loop& loop, ready_callback callback) {
+    auto& data = *loop.data_;
+    if (auto admitted = data.admit(); !admitted) {
+        return std::unexpected(admitted.error());
+    }
+    if (!callback) {
+        return std::unexpected(make_error_code(runtime_errc::invalid_argument));
+    }
+    return data.readiness.add(std::move(callback));
+}
+
+result<registration> detail::event_loop_access::schedule_at(
+    event_loop& loop, std::chrono::steady_clock::time_point deadline, task callback) {
+    auto& data = *loop.data_;
+    if (auto admitted = data.admit(); !admitted) {
+        return std::unexpected(admitted.error());
+    }
+    if (!callback) {
+        return std::unexpected(make_error_code(runtime_errc::invalid_argument));
+    }
+    auto registered = data.timers.add(std::move(callback));
+    if (!registered) {
+        return registered;
+    }
+    try {
+        data.deadlines.emplace(deadline, registered->id());
+    } catch (const std::bad_alloc&) {
+        // The local registration cancels itself; safe retirement reclaims it.
+        return std::unexpected(make_error_code(runtime_errc::allocation_failed));
+    }
+    return registered;
+}
+
+} // namespace tinyevent
