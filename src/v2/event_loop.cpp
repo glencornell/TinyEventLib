@@ -16,16 +16,23 @@
 
 namespace tinyevent {
 struct event_loop::impl {
-    impl(loop_config config_, std::unique_ptr<detail::wait_backend> backend_)
-        : config(config_), backend(std::move(backend_)),
+    struct timer_entry {
+        task callback;
+        std::optional<clock_type::duration> period;
+    };
+
+    impl(loop_config config_, std::unique_ptr<detail::wait_backend> backend_,
+         detail::clock_source clock_)
+        : config(config_), backend(std::move(backend_)), clock(std::move(clock_)),
           readiness(config.registration_capacity), timers(config.registration_capacity) {}
 
     const loop_config config;
     const std::thread::id owner{std::this_thread::get_id()};
     std::unique_ptr<detail::wait_backend> backend;
+    detail::clock_source clock;
     std::deque<task> queue;
     detail::registration_registry<detail::ready_callback> readiness;
-    detail::registration_registry<task> timers;
+    detail::registration_registry<timer_entry> timers;
     std::multimap<std::chrono::steady_clock::time_point, registration_id> deadlines;
     detail::ready_batch pending_ready;
     std::size_t ready_index{0};
@@ -103,7 +110,7 @@ struct event_loop::impl {
         if (ready_index == pending_ready.size()) {
             detail::wait_deadline deadline;
             if (nonblocking || !queue.empty()) {
-                deadline = std::chrono::steady_clock::now();
+                deadline = clock();
             } else if (!deadlines.empty()) {
                 deadline = deadlines.begin()->first;
             }
@@ -142,21 +149,37 @@ struct event_loop::impl {
             }
         }
 
-        // This is the minimal one-shot deadline path used to validate core
-        // scheduling. The timer work package adds recurring timers and clock
-        // injection and evaluates the scheduler's data structures.
-        const auto now = std::chrono::steady_clock::now();
+        // The due-time snapshot keeps a turn bounded. A recurring timer
+        // advances beyond callback completion, preserving its original phase.
+        const auto now = clock();
         for (std::size_t i = 0; i < config.timers_per_turn &&
              state == loop_state::running && !deadlines.empty() &&
              deadlines.begin()->first <= now; ++i) {
-            const auto id = deadlines.begin()->second;
-            deadlines.erase(deadlines.begin());
-            auto invoked = timers.dispatch(id, [](task& callback) {
-                return detail::invoke_callback(callback);
+            auto deadline = deadlines.extract(deadlines.begin());
+            const auto id = deadline.mapped();
+            const auto previous = deadline.key();
+            std::optional<clock_type::duration> period;
+            auto invoked = timers.dispatch(id, [&period](timer_entry& entry) {
+                period = entry.period;
+                return detail::invoke_callback(entry.callback);
             });
-            timers.cancel(id); // One-shot registration, even on callback failure.
             if (!invoked) {
+                timers.cancel(id);
                 return std::unexpected(invoked.error());
+            }
+            if (*invoked && period && timers.live(id) && state == loop_state::running) {
+                const auto next = detail::next_periodic_deadline(
+                    previous, std::max(now, clock()), *period);
+                if (!next) {
+                    timers.cancel(id);
+                    return std::unexpected(next.error());
+                }
+                deadline.key() = *next;
+                // Reuse the existing schedule node; no allocation is required
+                // just to move a live periodic timer to its next deadline.
+                deadlines.insert(std::move(deadline));
+            } else {
+                timers.cancel(id);
             }
         }
         return retire();
@@ -180,7 +203,8 @@ result<std::unique_ptr<event_loop>> event_loop::create(loop_config config) {
         if (!backend) {
             return std::unexpected(backend.error());
         }
-        return create_with_backend(config, std::move(*backend));
+        return create_with_backend(config, std::move(*backend),
+                                   []() noexcept { return clock_type::now(); });
     } catch (const std::bad_alloc&) {
         return std::unexpected(make_error_code(runtime_errc::allocation_failed));
     } catch (const std::system_error& error) {
@@ -189,14 +213,15 @@ result<std::unique_ptr<event_loop>> event_loop::create(loop_config config) {
 }
 
 result<std::unique_ptr<event_loop>> event_loop::create_with_backend(
-    loop_config config, std::unique_ptr<detail::wait_backend> backend) {
-    if (!backend || config.task_capacity == 0 || config.tasks_per_turn == 0 ||
+    loop_config config, std::unique_ptr<detail::wait_backend> backend,
+    detail::clock_source clock) {
+    if (!backend || !clock || config.task_capacity == 0 || config.tasks_per_turn == 0 ||
         config.registration_capacity == 0 || config.readiness_per_turn == 0 ||
         config.timers_per_turn == 0) {
         return std::unexpected(make_error_code(runtime_errc::invalid_argument));
     }
     try {
-        auto data = std::make_unique<impl>(config, std::move(backend));
+        auto data = std::make_unique<impl>(config, std::move(backend), std::move(clock));
         return std::unique_ptr<event_loop>{new event_loop(std::move(data))};
     } catch (const std::bad_alloc&) {
         return std::unexpected(make_error_code(runtime_errc::allocation_failed));
@@ -344,23 +369,42 @@ result<registration> detail::event_loop_access::register_ready(
     return data.readiness.add(std::move(callback));
 }
 
-result<registration> detail::event_loop_access::schedule_at(
-    event_loop& loop, std::chrono::steady_clock::time_point deadline, task callback) {
-    auto& data = *loop.data_;
-    if (auto admitted = data.admit(); !admitted) {
+result<registration> event_loop::schedule_at(clock_type::time_point deadline, task callback) {
+    return schedule_timer(deadline, {}, std::move(callback));
+}
+
+result<registration> event_loop::schedule_relative(
+    clock_type::duration delay, bool periodic, task callback) {
+    if (auto admitted = data_->admit(); !admitted) {
+        return std::unexpected(admitted.error());
+    }
+    if (!callback || (periodic && delay <= clock_type::duration::zero())) {
+        return std::unexpected(make_error_code(runtime_errc::invalid_argument));
+    }
+    auto deadline = detail::add_positive_duration(data_->clock(), delay);
+    if (!deadline) {
+        return std::unexpected(deadline.error());
+    }
+    return schedule_timer(*deadline, periodic ? std::optional{delay} : std::nullopt,
+                          std::move(callback));
+}
+
+result<registration> event_loop::schedule_timer(
+    clock_type::time_point deadline, std::optional<clock_type::duration> period, task callback) {
+    if (auto admitted = data_->admit(); !admitted) {
         return std::unexpected(admitted.error());
     }
     if (!callback) {
         return std::unexpected(make_error_code(runtime_errc::invalid_argument));
     }
-    auto registered = data.timers.add(std::move(callback));
+    auto registered = data_->timers.add(impl::timer_entry{std::move(callback), period});
     if (!registered) {
         return registered;
     }
     try {
-        data.deadlines.emplace(deadline, registered->id());
+        data_->deadlines.emplace(deadline, registered->id());
     } catch (const std::bad_alloc&) {
-        // The local registration cancels itself; safe retirement reclaims it.
+        data_->timers.rollback_unpublished(registered->id());
         return std::unexpected(make_error_code(runtime_errc::allocation_failed));
     }
     return registered;

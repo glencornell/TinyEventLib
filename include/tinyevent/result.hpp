@@ -21,7 +21,8 @@ enum class runtime_errc {
     reentrant_dispatch = 8,
     callback_failed = 9,
     allocation_failed = 10,
-    invalid_state = 11
+    invalid_state = 11,
+    deadline_overflow = 12
 };
 
 [[nodiscard]] const std::error_category& runtime_error_category() noexcept;

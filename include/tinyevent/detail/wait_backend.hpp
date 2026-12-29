@@ -67,13 +67,12 @@ public:
 // Internal injection seam, not a public backend-extension API.
 struct event_loop_access {
     [[nodiscard]] static result<std::unique_ptr<event_loop>> create(
-        loop_config config, std::unique_ptr<wait_backend> backend) {
-        return event_loop::create_with_backend(config, std::move(backend));
+        loop_config config, std::unique_ptr<wait_backend> backend,
+        clock_source clock = []() noexcept { return timer_clock::now(); }) {
+        return event_loop::create_with_backend(config, std::move(backend), std::move(clock));
     }
     [[nodiscard]] static result<registration> register_ready(
         event_loop& loop, ready_callback callback);
-    [[nodiscard]] static result<registration> schedule_at(
-        event_loop& loop, std::chrono::steady_clock::time_point deadline, task callback);
 };
 
 } // namespace tinyevent::detail

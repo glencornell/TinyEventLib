@@ -170,9 +170,9 @@ int main() {
     source->next = {{first_ready.id(), io_events::readable | io_events::writable | io_events::priority}, {second->id(), io_events::readable | io_events::error}, {cancelled->id(), io_events::readable}};
     check(cancelled->cancel().has_value(), "cancel before wait");
     const auto due = std::chrono::steady_clock::time_point::min();
-    auto first_timer = access::schedule_at(**mixed, due, [&] { dispatch_order.push_back(30); });
-    auto second_timer = access::schedule_at(**mixed, due, [&] { dispatch_order.push_back(31); });
-    auto cancelled_timer = access::schedule_at(**mixed, due, [] {
+    auto first_timer = (*mixed)->schedule_at(due, [&] { dispatch_order.push_back(30); });
+    auto second_timer = (*mixed)->schedule_at(due, [&] { dispatch_order.push_back(31); });
+    auto cancelled_timer = (*mixed)->schedule_at(due, [] {
         check(false, "cancelled timer invoked");
     });
     check(first_timer && second_timer && cancelled_timer &&
@@ -201,7 +201,7 @@ int main() {
     auto deadline_loop = access::create({}, std::move(deadline_backend));
     check(deadline_loop.has_value(), "deadline fixture");
     const auto future = std::chrono::steady_clock::time_point::max();
-    auto future_timer = access::schedule_at(**deadline_loop, future, [] {});
+    auto future_timer = (*deadline_loop)->schedule_at(future, [] {});
     check(future_timer.has_value(), "future deadline");
     auto deadline_result = (*deadline_loop)->run();
     check(!deadline_result && deadline_source->waits.size() == 1 &&
@@ -222,8 +222,8 @@ int main() {
 
     auto timer_failure = event_loop::create();
     check(timer_failure.has_value(), "timer failure loop");
-    auto throwing_timer = access::schedule_at(**timer_failure, due, [] { throw 123; });
-    auto later_timer = access::schedule_at(**timer_failure, due, [] {
+    auto throwing_timer = (*timer_failure)->schedule_at(due, [] { throw 123; });
+    auto later_timer = (*timer_failure)->schedule_at(due, [] {
         check(false, "timer dispatched after failure");
     });
     check(throwing_timer && later_timer, "timer failure fixtures");

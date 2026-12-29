@@ -159,11 +159,9 @@ execution time or total CPU cycles. This is not a hard real-time guarantee.
 run_once never requests a blocking wait. run does not request a blocking wait
 when tasks, ready notifications, due timers, or stop are pending; its idle
 wait has no periodic polling. It is intentionally not yet stoppable from a
-different thread. The Linux poll backend is the default wait implementation and exposes typed
-I/O watches. The internal one-shot timer hooks validate common scheduling and retirement
-without exposing provisional timer APIs. The timer ticket adds public
-scheduling, an injectable clock, and recurring deadline policy. The later
-eventfd ticket supplies the cross-thread wake path. The current queue,
+different thread. Linux poll is the default wait implementation. Public
+descriptor watches and timers share one owner-thread scheduling path.
+The later eventfd ticket supplies the cross-thread wake path. The current queue,
 registration map, deadline table, and ready batches may allocate; the bounded
 steady-state profile will be measured and developed separately.
 
@@ -212,3 +210,49 @@ preserve errno and stop the loop. Kernel waiting never executes application
 callbacks. The current poll backend snapshots descriptor and identity
 arrays for each wait and may allocate. Cross-thread wake is not implemented
 until TV-10.
+
+
+## Monotonic timers (TV-07)
+
+The owner-thread API exposes `schedule_at(steady_clock::time_point, task)`,
+`schedule_after(duration, task)` and `schedule_every(duration, task)`.
+Every admission returns a scoped registration; retain it for the desired
+lifetime. Cancellation stops future claims, including due work in the current
+turn. One-shot timers retire after their callback. A periodic timer retains
+the same ID and callback until cancellation, shutdown or failure.
+Restart means cancel and admit a new timer, with a fresh identity and phase,
+rather than mutating a timer object in place. There is no self-deletion API.
+
+Absolute one-shot deadlines in the past and zero/negative relative delays
+are eligible at the next timer dispatch phase, never called inline.
+A recurring interval must be strictly positive; its first expiry is now plus
+the interval. Native steady-clock durations are represented exactly. Other
+chrono units are converted using wide floating arithmetic and rounded up to
+a representable native tick; conversion precision is that of the platform's
+long double. Nonpositive periodic intervals and NaN are invalid arguments.
+Non-finite or out-of-range durations/deadlines and arithmetic that cannot
+represent a future deadline return deadline_overflow. This includes overflow
+at a later periodic reschedule, which terminates the loop through the
+ordinary fail-stop policy. Input durations are checked before narrowing.
+
+The timer table is ordered by absolute deadlines; equivalent deadlines are
+visited in insertion order into the table. Cancelled entries are removed
+before the next backend wait. Due eligibility is based on a steady-clock
+snapshot taken after the task and readiness stages. The timer count budget
+applies to the entire due stage. A newly admitted timer due by that snapshot
+may fill remaining budget, but an arbitrary number of new immediate timers
+cannot monopolize the loop.
+
+Periodic scheduling is phase-preserving and coalesces missed intervals:
+a timer first due at D with period P is advanced after callback completion
+to the first D + n*P strictly later than the completion time. A late timer
+fires once, not once for each period it missed. The recurrence calculation
+uses nonnegative unsigned elapsed ticks and remainder arithmetic with
+checked final addition, even across the signed clock's range. Periodic
+rescheduling reuses the existing deadline-table node; callback storage is
+retained rather than rebuilt. Timer admissions, cancellations, and the
+overall dispatcher may still allocate; no hard real-time or zero-allocation
+claim is made. Timers share the backend's absolute wait deadline; no timerfd
+is needed for this implementation. A private injectable monotonic clock and
+fake backend make scheduling tests deterministic. Real poll integration is
+also exercised with a one-shot deadline.

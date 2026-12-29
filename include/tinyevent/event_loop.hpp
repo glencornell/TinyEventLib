@@ -1,5 +1,6 @@
 #pragma once
 
+#include <tinyevent/detail/timer_clock.hpp>
 #include <tinyevent/io_events.hpp>
 #include <tinyevent/linux/unique_fd.hpp>
 #include <tinyevent/registration.hpp>
@@ -7,7 +8,10 @@
 #include <tinyevent/task.hpp>
 
 #include <cstddef>
+#include <chrono>
 #include <memory>
+#include <optional>
+#include <utility>
 
 namespace tinyevent {
 
@@ -30,6 +34,7 @@ struct event_loop_access;
 // loop to restart. Cross-thread submission/stop is a separate capability.
 class event_loop final {
 public:
+    using clock_type = std::chrono::steady_clock;
     [[nodiscard]] static result<std::unique_ptr<event_loop>> create(
         loop_config config = {});
     ~event_loop() noexcept;
@@ -48,6 +53,42 @@ public:
     // Retains identity; discards pending reports for this watch on success.
     [[nodiscard]] result<void> update_watch(
         const registration& handle, io_events interest);
+    // A deadline in the past is eligible in the next timer dispatch phase.
+    [[nodiscard]] result<registration> schedule_at(clock_type::time_point deadline, task callback);
+
+    template<typename Duration>
+    [[nodiscard]] result<registration> schedule_at(
+        std::chrono::time_point<clock_type, Duration> deadline, task callback) {
+        auto converted = detail::checked_timer_duration(deadline.time_since_epoch());
+        if (!converted) {
+            return std::unexpected(converted.error());
+        }
+        return schedule_at(clock_type::time_point{*converted}, std::move(callback));
+    }
+
+    // Nonpositive one-shot delays are immediately eligible. Positive
+    // sub-tick delays round up; invalid/out-of-range conversions fail.
+    template<typename Rep, typename Period>
+    [[nodiscard]] result<registration> schedule_after(
+        std::chrono::duration<Rep, Period> delay, task callback) {
+        auto converted = detail::checked_timer_duration(delay);
+        if (!converted) {
+            return std::unexpected(converted.error());
+        }
+        return schedule_relative(*converted, false, std::move(callback));
+    }
+
+    // Phase-preserving periodic schedule, first expiry one interval from now.
+    template<typename Rep, typename Period>
+    [[nodiscard]] result<registration> schedule_every(
+        std::chrono::duration<Rep, Period> interval, task callback) {
+        auto converted = detail::checked_timer_duration(interval);
+        if (!converted) {
+            return std::unexpected(converted.error());
+        }
+        return schedule_relative(*converted, true, std::move(callback));
+    }
+
     [[nodiscard]] result<void> run();
     [[nodiscard]] result<void> run_once();
     [[nodiscard]] result<void> stop();
@@ -57,7 +98,13 @@ private:
     struct impl;
     explicit event_loop(std::unique_ptr<impl> data) noexcept;
     [[nodiscard]] static result<std::unique_ptr<event_loop>> create_with_backend(
-        loop_config config, std::unique_ptr<detail::wait_backend> backend);
+        loop_config config, std::unique_ptr<detail::wait_backend> backend,
+        detail::clock_source clock);
+    [[nodiscard]] result<registration> schedule_relative(
+        clock_type::duration delay, bool periodic, task callback);
+    [[nodiscard]] result<registration> schedule_timer(
+        clock_type::time_point deadline, std::optional<clock_type::duration> period,
+        task callback);
     [[nodiscard]] result<void> execute(bool single_turn);
 
     std::unique_ptr<impl> data_;

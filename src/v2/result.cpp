@@ -24,6 +24,7 @@ public:
         case runtime_errc::callback_failed: return "callback failed";
         case runtime_errc::allocation_failed: return "allocation failed";
         case runtime_errc::invalid_state: return "invalid runtime state";
+        case runtime_errc::deadline_overflow: return "timer deadline out of range";
         }
         return "unknown tinyevent error";
     }
