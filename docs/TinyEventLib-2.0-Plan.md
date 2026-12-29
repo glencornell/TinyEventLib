@@ -1,9 +1,10 @@
 # TinyEventLib 2.0 — Modernization and implementation plan
 
 **Date:** 2026-12-29  
-**Status:** Proposed implementation baseline  
+**Status:** Proposed implementation baseline (revised: Linux only for 2.0; no io_uring; future FreeRTOS feasibility)  
 **Baseline:** [main @ 905d5f5](https://github.com/glencornell/TinyEventLib/commit/905d5f5b9c275264a09c406c2dc57daf010434f6)  
-**Target:** C++23, Linux first, minimal dependency footprint
+**Target:** C++23, Linux-only initial implementation, minimal dependency footprint
+**Issue tracker:** [TinyEventLib 2.0](https://github.com/glencornell/TinyEventLib/issues/1)
 
 ## 1. Purpose
 
@@ -27,9 +28,10 @@ TinyEventLib 1.x served as an experiment in understanding Qt's event model. Vers
 | QIODevice / QIODeviceBase | Remove | No generic device, socket, or stream framework; consumers own their domain I/O |
 | function_ref, method_ref, callable_ref | Remove from runtime core | Prefer standard owned callable wrappers, direct templates and std::invoke_r; borrowed-callable API only if proven needed |
 | Optional thread integration | Add a minimal event-loop thread adapter | std::jthread; no generic thread pool or worker framework |
-| io_uring | Deferred decision gate | Completion-based operations require a justified workload and distinct lifetime contract |
+| io_uring | Excluded | No support or investigation planned |
+| FreeRTOS | Future feasibility only | Preserve clean platform boundaries now; no port or dependency in v2 |
 
-Other explicit non-goals: Qt API compatibility; GUI or application framework; property bindings; generic object introspection; audio/network protocol APIs; cross-platform abstraction beyond supported Linux behavior; embedded/Arduino port; coroutine framework; C++ modules; speculative executors; unconditional hard-real-time guarantees. Revisit a non-goal only when a real consumer need and maintenance trade-off are documented.
+Other explicit non-goals: Qt API compatibility; GUI or application framework; property bindings; generic object introspection; audio/network protocol APIs; cross-platform implementation beyond Linux in v2; embedded/Arduino port; FreeRTOS implementation in v2; io_uring support; coroutine framework; C++ modules; speculative executors; unconditional hard-real-time guarantees. FreeRTOS may be evaluated after the stable Linux release; io_uring is explicitly out of scope with no planned support. Revisit optional features only when a real consumer need and maintenance trade-off are documented.
 
 ## 3. API conventions and modern C++ requirements
 
@@ -67,6 +69,7 @@ flowchart TD
 - **timer scheduler:** absolute monotonic deadlines; a heap or equivalent justified by simplicity and measured scale; default periodic phase preservation with coalesced missed intervals. Reject nonpositive recurring intervals. Optional timerfd only if warranted.
 - **signal service:** a coordinated managed set and designated dispatcher; prepare masks before workers start and document supported ownership, rollback, and restore/disposition policy. Scope ordinary asynchronous signals, no synchronous fault or uncatchable signal abstraction. No user logic in a traditional async signal handler.
 - **thread adapter:** optional jthread, stop token + eventfd wake-up; only submit/stop via documented thread-safe path, no general-purpose pool. Clear startup and shutdown ordering. No global mutable dispatcher.
+- **platform boundary:** keep core task, timer, registration, cancellation and execution contracts free of Linux system headers where practical. Isolate descriptor readiness, signal/wake-up sources and Linux thread adapters in platform-specific implementation or capability-specific headers. Do not generalize or emulate POSIX facilities to anticipate an RTOS; FreeRTOS feasibility is separate post-release work.
 - **memory:** configurable general-purpose profile and opt-in bounded profile. Measure first. Reserve startup storage; avoid runtime allocations in the defined pre-registered dispatch path, explicitly reject overflow or unsupported admissions. PMR resources may support bounded storage, but neither PMR nor move_only_function automatically guarantees allocation-free execution. User callbacks and kernel scheduling remain outside the guarantee.
 
 Illustrative API sketch; names/signatures may evolve as contracts are implemented:
@@ -108,7 +111,7 @@ The v1 review identified ambiguous ownership, lifecycle gaps, inconsistent queue
 - Shared conformance suite for poll/epoll; injected clocks and OS fault simulation; ordinary signal tests isolated in subprocesses.
 - GCC/Clang debug and release CI, warning policy, ASan/UBSan/LSan and TSan as applicable; header self-containment, tests of install/export and examples.
 - Benchmarks for latency, jitter, throughput, wake-up and allocation counts; document workload and environment. No unmeasured hard-real-time claims.
-- No unresolved P0 issue at release. Deferred io_uring decision does not gate 2.0. Use a representative consumer integration and explicit maintainer release approval.
+- No unresolved P0 issue at release. Future FreeRTOS feasibility does not gate 2.0. No io_uring support is planned. Use a representative consumer integration and explicit maintainer release approval.
 
 ## 6. Work packages and dependency order
 
@@ -131,9 +134,9 @@ P0 = release-blocking foundational/reliability requirement; P1 = required integr
 | TV-13 | Verification | P0 | Complete runtime reliability and regression acceptance suite | TV-07, TV-08, TV-09, TV-10, TV-11 |
 | TV-14 | Integration | P1 | Validate runtime against representative low-latency audio and I/O workloads | TV-09, TV-11, TV-12, TV-13 |
 | TV-15 | Release | P1 | Document and package the minimal TinyEventLib 2.0 API | TV-12, TV-13, TV-14 |
-| TV-16 | Deferred / decision gate | P3 | Evaluate io_uring only if completion-based I/O is justified | TV-12, TV-14 |
+| TV-16 | Deferred / decision gate | P3 | Assess future FreeRTOS portability (feasibility only; post-2.0) | TV-15 |
 
-Implementation progresses Foundation → Core → Linux services → Concurrency → Verification / Performance → Integration → Release. Parallel work is possible when dependencies are satisfied. The primary release path is TV-01 through TV-15; TV-16 is deferred.
+Implementation progresses Foundation → Core → Linux services → Concurrency → Verification / Performance → Integration → Release. Parallel work is possible when dependencies are satisfied. The primary release path is TV-01 through TV-15; TV-16 is a post-2.0 FreeRTOS feasibility study only.
 
 ## 7. Work package definitions and acceptance criteria
 
@@ -141,7 +144,7 @@ Implementation progresses Foundation → Core → Linux services → Concurrency
 
 **Phase:** Foundation · **Priority:** P0 · **Depends on:** None
 
-Create the v2 build skeleton and canonical public include tree. Start from a deliberately breaking API: remove Qt naming, global dispatcher linkage, object/property/event abstractions, legacy callable wrappers, and obsolete examples/tests from the v2 build; remove the old implementation from v2 once its replacement coverage exists. Keep historical code in main/history, not in compatibility wrappers. Establish `tinyevent` and the opt-in global `tv` alias in `<tinyevent/tv.hpp>`.
+Create the v2 build skeleton and canonical public include tree. Start from a deliberately breaking API: remove Qt naming, global dispatcher linkage, object/property/event abstractions, legacy callable wrappers, and obsolete examples/tests from the v2 build; remove the old implementation from v2 once its replacement coverage exists. Keep historical code in main/history, not in compatibility wrappers. Establish `tinyevent` and the opt-in global `tv` alias in `<tinyevent/tv.hpp>`. Keep platform-neutral core headers separated from Linux-specific capability headers and implementation; document the Linux-only v2 build. Do not set up FreeRTOS builds.
 
 Acceptance criteria:
 - [ ] CMake target `tinyevent::tinyevent`, public include layout, C++23 required with compiler extensions disabled.
@@ -192,7 +195,7 @@ Acceptance criteria:
 
 **Phase:** Core · **Priority:** P0 · **Depends on:** TV-03, TV-04
 
-Implement explicitly owned `event_loop` with no process-global dispatcher, `run`, nonblocking `run_once`, stop, and owner-thread task posting. Define a small backend contract for readiness notifications and an internal wake-up hook, not a speculative multi-model abstraction. Integrate registrations, time budgets and deferred retirement.
+Implement explicitly owned `event_loop` with no process-global dispatcher, `run`, nonblocking `run_once`, stop, and owner-thread task posting. Define a small backend contract for readiness notifications and an internal wake-up hook, not a speculative multi-model abstraction. Integrate registrations, time budgets and deferred retirement. Keep task, timer and lifecycle logic independent of Linux syscall details behind the existing narrow backend/capability seams; no generalized RTOS interface or implementation now.
 
 Acceptance criteria:
 - [ ] One event loop implementation governs posted tasks, readiness, timers and retirement; no QObject or polymorphic posted-event system.
@@ -327,17 +330,18 @@ Acceptance criteria:
 - [ ] No legacy Qt-compatible public headers or custom general-purpose framework code in the v2 release; historical version remains available in git.
 - [ ] Release checklist records migration and known limitations; no release or tag created until maintainer approval.
 
-### TV-16 — Evaluate io_uring only if completion-based I/O is justified
+### TV-16 — Assess future FreeRTOS portability (feasibility only; post-2.0)
 
-**Phase:** Deferred / decision gate · **Priority:** P3 · **Depends on:** TV-12, TV-14
+**Phase:** Deferred / decision gate · **Priority:** P3 · **Depends on:** TV-15
 
-Deferred investigation, not a committed v2 release capability. Use measured consumer workloads to determine whether completion-oriented I/O provides enough value over poll/epoll. If not, close this issue with the rationale. If yes, propose an operation-lifetime architecture independently of readiness.
+Post-2.0 feasibility assessment only. Consider FreeRTOS as a future target without adding a port, emulating POSIX descriptors, or making FreeRTOS a v2 dependency. Validate that the core task, timer, registration and cancellation contracts can be separated from Linux-specific descriptor, signal, wake-up and thread adapters.
 
 Acceptance criteria:
-- [ ] Document a concrete workload and measurable benefit or conclude no adoption is warranted.
-- [ ] Identify operation/buffer ownership, cancellation, completion and shutdown contract requirements before proposing implementation.
-- [ ] Evaluate target kernel/library support and dependency costs; no liburing dependency or speculative abstraction in the initial runtime.
-- [ ] Any implementation requires a separate approved design and follow-up issues; the v2 release does not depend on this decision.
+- [ ] Identify concrete target hardware, FreeRTOS version/port, compiler and C++ standard-library availability before choosing a design.
+- [ ] Evaluate native task notifications/queues, timers or monotonic tick source, scheduling and wake-up semantics, allocation policy, and cancellation/lifetime limitations; no requirement for poll/epoll/signalfd or std::jthread on the RTOS.
+- [ ] Document which core components are portable, which capabilities are Linux-only, and what adapter or build changes would be needed.
+- [ ] Document feasibility, constraints, test strategy and maintenance cost; close with a recommendation or propose separately approved implementation work.
+- [ ] No FreeRTOS implementation, dependency, build, or compatibility claim in 2.0; this investigation does not gate the release.
 
 ## 8. Decisions to resolve as implementation begins
 
@@ -345,6 +349,6 @@ Acceptance criteria:
 2. Document supported compiler/standard-library combinations and minimum kernel baseline via actual CI and feature tests.
 3. Decide callbacks' exception policy and what capacity/backpressure means in each operating profile.
 4. Determine measurable latency/throughput targets with a representative consumer; benchmark before optimizing.
-5. Decide whether a dedicated inline-owned callback wrapper, timerfd or io_uring is actually warranted. No speculative implementation.
+5. Decide whether a dedicated inline-owned callback wrapper or timerfd is actually warranted. Keep Linux platform capabilities separate from core contracts without adding FreeRTOS or other backends prematurely.
 
 The plan intentionally omits general-purpose Qt-style features. It is a proposal for review, not a claim that v2 is implemented.
