@@ -17,7 +17,10 @@ find_package(Threads REQUIRED)
 include(cmake/CheckCxx23.cmake)
 include(cmake/Development.cmake)
 
-add_library(tinyevent src/v2/result.cpp)
+add_library(tinyevent
+    src/v2/result.cpp
+    src/v2/linux/unique_fd.cpp
+)
 add_library(tinyevent::tinyevent ALIAS tinyevent)
 target_compile_features(tinyevent PUBLIC cxx_std_23)
 target_include_directories(tinyevent PUBLIC

@@ -1,0 +1,59 @@
+#include <tinyevent/linux/unique_fd.hpp>
+
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
+#include <utility>
+
+namespace tinyevent {
+
+unique_fd::~unique_fd() noexcept {
+    // Destructors cannot report close errors. Call reset() explicitly when
+    // the caller needs the close result.
+    (void)reset();
+}
+
+unique_fd::unique_fd(unique_fd&& other) noexcept
+    : fd_(other.release()) {}
+
+unique_fd& unique_fd::operator=(unique_fd&& other) noexcept {
+    if (this != &other) {
+        (void)reset();
+        fd_ = other.release();
+    }
+    return *this;
+}
+
+result<unique_fd> unique_fd::adopt(int fd) noexcept {
+    if (fd < 0) {
+        return std::unexpected(make_error_code(runtime_errc::invalid_argument));
+    }
+    // Verify it is open without changing status/descriptor flags. The caller
+    // must already possess exclusive ownership; this cannot detect aliases.
+    if (::fcntl(fd, F_GETFD) == -1) {
+        const int error = errno;
+        return std::unexpected(system_error_from_errno(error));
+    }
+    return unique_fd(fd);
+}
+
+int unique_fd::release() noexcept {
+    return std::exchange(fd_, -1);
+}
+
+result<void> unique_fd::reset() noexcept {
+    const int fd = release();
+    if (fd < 0) {
+        return {};
+    }
+
+    // On Linux close releases the descriptor even when interrupted (except
+    // EBADF, meaning it was not open); retrying can close a reused descriptor.
+    if (::close(fd) == -1) {
+        const int error = errno;
+        return std::unexpected(system_error_from_errno(error));
+    }
+    return {};
+}
+
+} // namespace tinyevent

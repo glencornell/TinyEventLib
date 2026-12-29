@@ -48,3 +48,29 @@ const and noexcept where true. Public methods never silently transfer ownership.
 Prefer values or exclusive RAII ownership, borrowing only with a stated
 lifetime. Shared lifetime control is used only when needed, not as a universal
 ownership default.
+
+## Linux descriptor ownership
+
+`<tinyevent/linux/unique_fd.hpp>` deliberately isolates the Linux descriptor
+capability from portable task and result headers.
+
+- An empty owner or borrower has native descriptor -1. A nonnegative number
+  describes a handle, not a proof of kernel liveness.
+- unique_fd::adopt accepts exclusive ownership of an already-open descriptor,
+  checks that it exists without altering flags, and reports failure without
+  taking ownership. The caller must not subsequently close the descriptor or
+  give it to a second owner. Duplication, where needed, creates a new descriptor.
+- The owner is move-only. Move transfers the descriptor; replacing an owner
+  closes its previous descriptor. release transfers the native descriptor and
+  responsibility for closing it to the caller. reset closes explicitly and
+  returns the result.
+- borrowed_fd never closes or modifies an fd; its provider must keep the
+  underlying descriptor alive, and cancel/unregister any watches before closing
+  it. Descriptor numbers may be reused; readiness identity is separate.
+- On Linux close is issued once, never retried after EINTR; the owner becomes
+  empty even if close reports an error. Destruction and move assignment cannot
+  return a close error; users requiring that result must explicitly reset prior
+  to destruction/replacement. No destructor throws or logs unconditionally.
+- Internal runtime factories (wake-up, signal and backend descriptors) must use
+  atomic close-on-exec/nonblocking creation options as applicable. Adoption
+  itself must not reconfigure consumer-owned or borrowed descriptors.
