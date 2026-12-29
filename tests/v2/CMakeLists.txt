@@ -13,6 +13,7 @@ tinyevent_add_test(tinyevent_registration_test registration_test.cpp)
 tinyevent_add_test(tinyevent_event_loop_test event_loop_test.cpp)
 tinyevent_add_test(tinyevent_readiness_test readiness_test.cpp)
 tinyevent_add_test(tinyevent_poll_backend_test poll_backend_test.cpp)
+tinyevent_add_test(tinyevent_epoll_backend_test epoll_backend_test.cpp)
 tinyevent_add_test(tinyevent_timer_test timer_test.cpp)
 
 # Compile each public header alone in a separate translation unit.

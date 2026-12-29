@@ -15,6 +15,8 @@
 
 namespace tinyevent {
 
+enum class backend_kind { poll, epoll };
+
 enum class loop_state { ready, running, stopping, stopped };
 
 struct loop_config {
@@ -23,6 +25,7 @@ struct loop_config {
     std::size_t registration_capacity{1024}; // Per source category.
     std::size_t readiness_per_turn{64};
     std::size_t timers_per_turn{64};
+    backend_kind backend{backend_kind::poll};
 };
 
 namespace detail {
@@ -47,9 +50,12 @@ public:
     [[nodiscard]] result<loop_state> state() const noexcept;
     [[nodiscard]] result<void> post(task work);
     // Borrowed descriptor; retain the returned registration and cancel it
-    // before closing or replacing the descriptor on the owner thread.
+    // via unwatch before closing or replacing the descriptor on the owner thread.
     [[nodiscard]] result<registration> watch(
         borrowed_fd fd, io_events interest, io_callback callback);
+    // Synchronously remove the kernel interest and cancel the subscription.
+    // Call before closing/replacing a borrowed descriptor (all its watches).
+    [[nodiscard]] result<void> unwatch(registration& handle);
     // Retains identity; discards pending reports for this watch on success.
     [[nodiscard]] result<void> update_watch(
         const registration& handle, io_events interest);

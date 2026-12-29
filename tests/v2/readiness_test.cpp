@@ -64,12 +64,12 @@ std::unique_ptr<event_loop> make_loop(loop_config config = {}) {
     return std::move(*created);
 }
 
-void conformance() {
+void conformance(backend_kind kind) {
     auto [reader, writer] = make_pipe();
     const int before_flags = ::fcntl(reader.native_handle(), F_GETFL);
     const int before_fdflags = ::fcntl(reader.native_handle(), F_GETFD);
-    auto loop = make_loop();
-    auto other = make_loop();
+    auto loop = make_loop({.backend = kind});
+    auto other = make_loop({.backend = kind});
 
     auto invalid = loop->watch({}, io_events::readable, [](io_events) {});
     check(!invalid && invalid.error() == runtime_errc::invalid_argument, "invalid fd");
@@ -104,7 +104,7 @@ void conformance() {
     check(::fcntl(reader.native_handle(), F_GETFD) == before_fdflags, "stop does not close borrow");
 
     auto [left, right] = make_socket_pair();
-    auto duplicate = make_loop({.readiness_per_turn = 1});
+    auto duplicate = make_loop({.readiness_per_turn = 1, .backend = kind});
     int reads = 0;
     int writes = 0;
     const auto interest = io_events::readable;
@@ -133,10 +133,14 @@ void conformance() {
     check(duplicate->update_watch(*write_watch, io_events::writable).has_value(),
           "restore write interest");
     check(duplicate->run_once().has_value() && writes == 1, "restored writable interest");
+    check(duplicate->unwatch(*write_watch).has_value(), "synchronous unwatch");
+    check(duplicate->unwatch(*write_watch).has_value(), "idempotent before collection");
+    check(left.reset().has_value(), "close only after unregister");
+    check(duplicate->run_once().has_value(), "retire after safe close");
     check(duplicate->stop().has_value(), "stop duplicate loop");
 
     auto [hup_reader, hup_writer] = make_pipe();
-    auto hup_loop = make_loop();
+    auto hup_loop = make_loop({.backend = kind});
     io_events reported = io_events::none;
     auto hup = hup_loop->watch(hup_reader.borrow(), io_events::none,
                               [&](io_events events) { reported = events; });
@@ -146,7 +150,7 @@ void conformance() {
     check(hup_loop->stop().has_value(), "stop hangup loop");
 
     auto [err_reader, err_writer] = make_pipe();
-    auto err_loop = make_loop();
+    auto err_loop = make_loop({.backend = kind});
     reported = io_events::none;
     auto error = err_loop->watch(err_writer.borrow(), io_events::none,
                                 [&](io_events events) { reported = events; });
@@ -156,7 +160,7 @@ void conformance() {
     check(err_loop->stop().has_value(), "stop error loop");
 
     auto [urgent_receiver, urgent_sender] = make_tcp_pair();
-    auto urgent_loop = make_loop();
+    auto urgent_loop = make_loop({.backend = kind});
     reported = io_events::none;
     auto priority = urgent_loop->watch(urgent_receiver.borrow(), io_events::priority,
                                        [&](io_events events) {
@@ -194,9 +198,25 @@ void poll_specific() {
     check(victim->cancel().has_value() && loop->stop().has_value(), "retire invalid watch");
 }
 
+void epoll_specific() {
+    auto regular = adopt(::open("/dev/null", O_RDONLY | O_CLOEXEC));
+    auto loop = make_loop({.registration_capacity = 1, .backend = backend_kind::epoll});
+    auto unsupported = loop->watch(regular.borrow(), io_events::readable, [](io_events) {});
+    check(!unsupported && unsupported.error() == system_error_from_errno(EPERM),
+          "epoll unsupported descriptor reports EPERM");
+    auto [reader, writer] = make_pipe();
+    auto watch = loop->watch(reader.borrow(), io_events::readable, [](io_events) {});
+    check(watch.has_value(), "failed registration rolls back capacity");
+    check(loop->unwatch(*watch).has_value() && reader.reset().has_value(),
+          "unregister-before-close");
+    check(loop->run_once().has_value() && loop->stop().has_value(), "epoll cleanup");
+}
+
 } // namespace
 
 int main() {
-    conformance();
+    conformance(backend_kind::poll);
+    conformance(backend_kind::epoll);
     poll_specific();
+    epoll_specific();
 }

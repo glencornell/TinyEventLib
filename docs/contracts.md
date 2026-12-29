@@ -159,7 +159,7 @@ execution time or total CPU cycles. This is not a hard real-time guarantee.
 run_once never requests a blocking wait. run does not request a blocking wait
 when tasks, ready notifications, due timers, or stop are pending; its idle
 wait has no periodic polling. It is intentionally not yet stoppable from a
-different thread. Linux poll is the default wait implementation. Public
+different thread. Linux poll is the default wait implementation; epoll is explicitly selectable. Public
 descriptor watches and timers share one owner-thread scheduling path.
 The later eventfd ticket supplies the cross-thread wake path. The current queue,
 registration map, deadline table, and ready batches may allocate; the bounded
@@ -197,8 +197,10 @@ the next wait observes its new interests. Cancellation prevents all future
 claims, including buffered notifications. Repeated nonblocking turns report
 level-triggered readiness until the application drains it, changes interest,
 or cancels. Borrowed descriptors are not closed and their status/descriptor
-flags are not modified. Cancel before closing or replacing a watched fd
-on the owner thread; do not close concurrently with a wait. Off-owner
+flags are not modified. Use owner-thread unwatch for every subscription
+before closing or replacing a watched fd (or stop the loop first).
+Logical cancellation alone defers physical retirement. Do not close
+concurrently with a wait. Off-owner
 abandonment does not synchronize borrowed descriptor teardown.
 
 The backend receives absolute steady-clock deadlines; an absent deadline
@@ -256,3 +258,31 @@ claim is made. Timers share the backend's absolute wait deadline; no timerfd
 is needed for this implementation. A private injectable monotonic clock and
 fake backend make scheduling tests deterministic. Real poll integration is
 also exercised with a one-shot deadline.
+
+
+## Persistent epoll backend (TV-08)
+
+Select `loop_config::backend = backend_kind::epoll`; poll remains the default
+reference backend. Each epoll instance owns its EPOLL_CLOEXEC descriptor with
+unique_fd. Watched descriptors remain borrowed. Level-triggered readable,
+writable, priority, error and hangup semantics follow the common contract.
+The kernel interest is the union of a descriptor group's independent logical
+subscriptions. Readiness is filtered back to each subscription, including
+unrequested terminal events. Kernel event data contains a monotonically
+assigned group token, never a raw fd number or dangling pointer. Updates
+and removals apply the epoll_ctl change first (or roll back the logical
+change on failure). The group identity survives interest updates but a new
+group gets a new token. No edge-triggered or io_uring mode is provided.
+
+epoll cannot watch some poll-compatible file types (for example regular
+files or /dev/null); epoll_ctl EPERM is returned explicitly, with no
+implicit poll fallback. Unlike poll it cannot reliably report an invalid
+borrowed fd closed behind its back. Call `unwatch(handle)` for **every**
+watch on a descriptor before closing or replacing it, while the descriptor
+is still open, or stop the loop first. This synchronous detach operation
+preserves an executing callback's storage and cancels future claims. Merely
+cancelling or dropping a registration defers kernel retirement to a safe
+dispatch point; it does not authorize closing the fd immediately. A
+retirement kernel error is observable and fails the loop rather than
+silently retaining a stale kernel subscription. As before, the application
+must not close a borrowed descriptor concurrently with the loop.

@@ -37,7 +37,7 @@ Version 1 source, tests and examples are not part of this build. They remain
 temporarily in the branch for reference until their replacements are covered,
 and will remain available in Git history. No compatibility layer is planned.
 The new event loop supports owner-thread task submission, bounded dispatch,
-Linux poll-based descriptor watches, and monotonic one-shot and phase-preserving
+Linux poll/epoll descriptor watches, and monotonic one-shot and phase-preserving
 periodic timers. Cross-thread submission will arrive in a subsequent work package. See the
 [API contracts](docs/contracts.md) for current behavior and limitations.
 

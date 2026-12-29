@@ -140,13 +140,17 @@ public:
 
     // IDs are local to a registry. Validate the control block, not just the
     // numeric ID, before applying a public handle to this registry.
-    [[nodiscard]] bool owns_live(const registration& handle) const noexcept {
+    [[nodiscard]] bool owns(const registration& handle) const noexcept {
         const auto state = handle.state_.lock();
         if (!state) {
             return false;
         }
         const auto it = records_.find(handle.id_);
-        return it != records_.end() && it->second.state == state && state->live();
+        return it != records_.end() && it->second.state == state;
+    }
+
+    [[nodiscard]] bool owns_live(const registration& handle) const noexcept {
+        return owns(handle) && live(handle.id());
     }
 
     // Roll back a just-created record which was never published to a caller

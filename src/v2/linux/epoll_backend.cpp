@@ -1,0 +1,244 @@
+#include <tinyevent/detail/linux/epoll_backend.hpp>
+
+#include <algorithm>
+#include <cerrno>
+#include <fcntl.h>
+#include <limits>
+#include <map>
+#include <new>
+#include <unistd.h>
+
+namespace tinyevent::detail {
+namespace {
+
+[[nodiscard]] std::uint32_t native_interest(io_events events) noexcept {
+    std::uint32_t bits = 0;
+    if (any(events & io_events::readable)) { bits |= EPOLLIN; }
+    if (any(events & io_events::writable)) { bits |= EPOLLOUT; }
+    if (any(events & io_events::priority)) { bits |= EPOLLPRI; }
+    return bits;
+}
+
+[[nodiscard]] io_events typed_events(std::uint32_t bits) noexcept {
+    auto result = io_events::none;
+    if ((bits & EPOLLIN) != 0) { result |= io_events::readable; }
+    if ((bits & EPOLLOUT) != 0) { result |= io_events::writable; }
+    if ((bits & EPOLLPRI) != 0) { result |= io_events::priority; }
+    if ((bits & EPOLLERR) != 0) { result |= io_events::error; }
+    if ((bits & EPOLLHUP) != 0) { result |= io_events::hangup; }
+    return result;
+}
+
+struct descriptor_group {
+    int fd;
+    std::map<registration_id, io_events> subscriptions;
+
+    [[nodiscard]] io_events mask() const noexcept {
+        auto aggregate = io_events::none;
+        for (const auto& [id, interest] : subscriptions) {
+            (void)id;
+            aggregate |= interest;
+        }
+        return aggregate;
+    }
+};
+
+class epoll_backend final : public wait_backend {
+    using group_map = std::map<std::uint64_t, descriptor_group>;
+public:
+    epoll_backend(unique_fd fd, epoll_wait_function wait_call) noexcept
+        : epoll_(std::move(fd)), wait_call_(wait_call) {}
+
+    result<void> add(registration_id id, borrowed_fd fd, io_events interest) override {
+        if (!epoll_) {
+            return std::unexpected(make_error_code(runtime_errc::stopped));
+        }
+        if (!id || !fd || !valid_interest(interest) || find_id(id) != groups_.end()) {
+            return std::unexpected(make_error_code(runtime_errc::invalid_argument));
+        }
+        int flags;
+        do {
+            flags = ::fcntl(fd.native_handle(), F_GETFD);
+        } while (flags == -1 && errno == EINTR);
+        if (flags == -1) {
+            return std::unexpected(system_error_from_errno(errno));
+        }
+        try {
+            auto group = std::find_if(groups_.begin(), groups_.end(), [&](const auto& entry) {
+                return entry.second.fd == fd.native_handle();
+            });
+            if (group != groups_.end()) {
+                // Allocate before modifying the kernel. Roll back the new
+                // subscription if EPOLL_CTL_MOD fails.
+                group->second.subscriptions.emplace(id, interest);
+                auto changed = configure(EPOLL_CTL_MOD, group->first, group->second);
+                if (!changed) {
+                    group->second.subscriptions.erase(id);
+                    return changed;
+                }
+                return {};
+            }
+            if (next_token_ == 0) {
+                return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
+            }
+            descriptor_group fresh{fd.native_handle(), {}};
+            fresh.subscriptions.emplace(id, interest);
+            auto inserted = groups_.try_emplace(next_token_, std::move(fresh)).first;
+            auto installed = configure(EPOLL_CTL_ADD, inserted->first, inserted->second);
+            if (!installed) {
+                groups_.erase(inserted);
+                return installed;
+            }
+            ++next_token_;
+            return {};
+        } catch (const std::bad_alloc&) {
+            return std::unexpected(make_error_code(runtime_errc::allocation_failed));
+        }
+    }
+
+    result<void> update(registration_id id, io_events interest) override {
+        if (!epoll_) {
+            return std::unexpected(make_error_code(runtime_errc::stopped));
+        }
+        if (!valid_interest(interest)) {
+            return std::unexpected(make_error_code(runtime_errc::invalid_argument));
+        }
+        const auto group = find_id(id);
+        if (group == groups_.end()) {
+            return std::unexpected(make_error_code(runtime_errc::invalid_registration));
+        }
+        auto& old = group->second.subscriptions.find(id)->second;
+        const auto previous = std::exchange(old, interest);
+        auto changed = configure(EPOLL_CTL_MOD, group->first, group->second);
+        if (!changed) {
+            old = previous;
+        }
+        return changed;
+    }
+
+    result<ready_batch> wait(wait_deadline deadline) override {
+        if (!epoll_) {
+            return std::unexpected(make_error_code(runtime_errc::stopped));
+        }
+        try {
+            if (groups_.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+                return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
+            }
+            std::vector<epoll_event> native(std::max<std::size_t>(1, groups_.size()));
+            ready_batch ready;
+            while (true) {
+                const int count = wait_call_(epoll_.native_handle(), native.data(),
+                    static_cast<int>(native.size()), wait_timeout_ms(deadline));
+                if (count < 0) {
+                    const auto error = errno;
+                    if (error != EINTR) {
+                        return std::unexpected(system_error_from_errno(error));
+                    }
+                    if (deadline && *deadline <= std::chrono::steady_clock::now()) {
+                        return ready;
+                    }
+                    continue;
+                }
+                if (count == 0 && deadline && *deadline > std::chrono::steady_clock::now()) {
+                    continue;
+                }
+                for (int index = 0; index < count; ++index) {
+                    const auto& occurrence = native[static_cast<std::size_t>(index)];
+                    const auto found = groups_.find(occurrence.data.u64);
+                    if (found == groups_.end()) {
+                        continue; // Stale group token, never a reused fd number.
+                    }
+                    const auto events = typed_events(occurrence.events);
+                    for (const auto& [id, interest] : found->second.subscriptions) {
+                        const auto report = events & (interest | io_events::error | io_events::hangup);
+                        if (any(report)) {
+                            ready.push_back({id, report});
+                        }
+                    }
+                }
+                return ready;
+            }
+        } catch (const std::bad_alloc&) {
+            return std::unexpected(make_error_code(runtime_errc::allocation_failed));
+        }
+    }
+
+    result<void> retire(registration_id id) override {
+        const auto group = find_id(id);
+        if (group == groups_.end()) {
+            return {};
+        }
+        if (group->second.subscriptions.size() == 1) {
+            auto removed = configure(EPOLL_CTL_DEL, group->first, group->second);
+            if (removed) {
+                groups_.erase(group);
+            }
+            return removed;
+        }
+        auto extracted = group->second.subscriptions.extract(id);
+        auto changed = configure(EPOLL_CTL_MOD, group->first, group->second);
+        if (!changed) {
+            group->second.subscriptions.insert(std::move(extracted));
+        }
+        return changed;
+    }
+
+    result<void> wake() override {
+        return std::unexpected(make_error_code(runtime_errc::unsupported_operation));
+    }
+
+    void shutdown() noexcept override {
+        (void)epoll_.reset();
+        groups_.clear();
+    }
+
+private:
+    [[nodiscard]] group_map::iterator find_id(registration_id id) {
+        return std::find_if(groups_.begin(), groups_.end(),
+            [id](const auto& entry) { return entry.second.subscriptions.contains(id); });
+    }
+
+    [[nodiscard]] result<void> configure(int operation, std::uint64_t token,
+                                         const descriptor_group& group) noexcept {
+        epoll_event event{};
+        event.events = native_interest(group.mask());
+        event.data.u64 = token;
+        int outcome;
+        do {
+            outcome = ::epoll_ctl(epoll_.native_handle(), operation, group.fd, &event);
+        } while (outcome == -1 && errno == EINTR);
+        if (outcome == -1) {
+            return std::unexpected(system_error_from_errno(errno));
+        }
+        return {};
+    }
+
+    unique_fd epoll_;
+    const epoll_wait_function wait_call_;
+    group_map groups_;
+    std::uint64_t next_token_{1};
+};
+
+} // namespace
+
+result<std::unique_ptr<wait_backend>> make_epoll_backend(epoll_wait_function wait_call) {
+    if (!wait_call) {
+        return std::unexpected(make_error_code(runtime_errc::invalid_argument));
+    }
+    const int raw = ::epoll_create1(EPOLL_CLOEXEC);
+    if (raw == -1) {
+        return std::unexpected(system_error_from_errno(errno));
+    }
+    auto fd = unique_fd::adopt(raw);
+    if (!fd) {
+        (void)::close(raw);
+        return std::unexpected(fd.error());
+    }
+    try {
+        return std::make_unique<epoll_backend>(std::move(*fd), wait_call);
+    } catch (const std::bad_alloc&) {
+        return std::unexpected(make_error_code(runtime_errc::allocation_failed));
+    }
+}
+
+} // namespace tinyevent::detail

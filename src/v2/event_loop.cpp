@@ -1,6 +1,7 @@
 #include <tinyevent/event_loop.hpp>
 #include <tinyevent/detail/callback.hpp>
 #include <tinyevent/detail/linux/poll_backend.hpp>
+#include <tinyevent/detail/linux/epoll_backend.hpp>
 #include <tinyevent/detail/registration_registry.hpp>
 #include <tinyevent/detail/wait_backend.hpp>
 
@@ -199,7 +200,12 @@ event_loop::~event_loop() noexcept {
 
 result<std::unique_ptr<event_loop>> event_loop::create(loop_config config) {
     try {
-        auto backend = detail::make_poll_backend();
+        result<std::unique_ptr<detail::wait_backend>> backend =
+            std::unexpected(make_error_code(runtime_errc::invalid_argument));
+        switch (config.backend) {
+        case backend_kind::poll: backend = detail::make_poll_backend(); break;
+        case backend_kind::epoll: backend = detail::make_epoll_backend(); break;
+        }
         if (!backend) {
             return std::unexpected(backend.error());
         }
@@ -272,6 +278,20 @@ result<registration> event_loop::watch(
         return std::unexpected(installed.error());
     }
     return registered;
+}
+
+result<void> event_loop::unwatch(registration& handle) {
+    if (auto admitted = data_->admit(); !admitted) {
+        return admitted;
+    }
+    if (!data_->readiness.owns(handle)) {
+        return std::unexpected(make_error_code(runtime_errc::invalid_registration));
+    }
+    auto retired = data_->backend->retire(handle.id());
+    if (!retired) {
+        return retired;
+    }
+    return handle.cancel();
 }
 
 result<void> event_loop::update_watch(const registration& handle, io_events interest) {
