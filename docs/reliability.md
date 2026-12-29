@@ -28,6 +28,11 @@ injection, and injected monotonic time.
   destruction order, including failed wake attachment and allocation/
   reservation failure. The backend is a borrower, not the owner of the
   wake descriptor.
+- Clang UBSan with halt-on-error exposed undefined behavior in an epoll
+  lookup: Linux's packed epoll_event token was passed directly to a
+  reference-taking map lookup. Copy the token by value into an aligned
+  local before lookup. Existing epoll readiness tests reproduce the defect
+  under Clang UBSan; no sanitizers or checks were suppressed.
 - Destruction of a live event loop on the wrong thread now fails fast,
   consistently with the structured worker and signal service. Recursive
   destruction from a dispatched callback remains fatal. Synchronized

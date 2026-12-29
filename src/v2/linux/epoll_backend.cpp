@@ -163,13 +163,16 @@ public:
                 }
                 for (int index = 0; index < count; ++index) {
                     const auto& occurrence = native_[static_cast<std::size_t>(index)];
-                    if (occurrence.data.u64 == 0) {
+                    // epoll_event is packed on some architectures. Copy the
+                    // token before passing it to a reference-taking API.
+                    const std::uint64_t token = occurrence.data.u64;
+                    if (token == 0) {
                         if ((occurrence.events & (EPOLLERR | EPOLLHUP)) != 0) {
                             return std::unexpected(std::make_error_code(std::errc::io_error));
                         }
                         continue; // Wake source, never application readiness.
                     }
-                    const auto found = groups_.find(occurrence.data.u64);
+                    const auto found = groups_.find(token);
                     if (found == groups_.end()) {
                         continue; // Stale group token, never a reused fd number.
                     }
