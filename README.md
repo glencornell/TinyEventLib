@@ -40,7 +40,8 @@ and will remain available in Git history. No compatibility layer is planned.
 The new event loop supports owner-thread task submission, bounded dispatch,
 Linux poll/epoll descriptor watches, monotonic one-shot and phase-preserving
 periodic timers, coordinated signalfd signal delivery, and eventfd-backed
-thread-safe submission and cooperative stop handles. See the
+thread-safe submission and cooperative stop handles, and optional structured
+worker ownership through `event_loop_thread` (`std::jthread`). See the
 [API contracts](docs/contracts.md) for current behavior and limitations.
 
 Linux is the sole v2 implementation target. No io_uring support is planned.

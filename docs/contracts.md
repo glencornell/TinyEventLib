@@ -376,3 +376,68 @@ ordinary allocating standard-library containers; low-allocation/bounded
 steady-state performance is still a separate verification work package.
 CI includes a dedicated Clang ThreadSanitizer profile in addition to
 Debug, Release and ASan/UBSan for both compilers.
+
+## Structured loop threads (TV-11)
+
+Include `tinyevent/event_loop_thread.hpp`. The optional
+`event_loop_thread::start(config, initializer)` returns a
+`result<std::unique_ptr<event_loop_thread>>`; the controller starts one
+`std::jthread` that constructs and destroys its own event loop on that
+thread. Start waits until loop creation and optional move-only initialization
+are complete. Initialize receives an owner-local `event_loop&` for
+registering watches and timers, installing callbacks and posting initial
+tasks. It must leave the loop ready, return promptly, never enter dispatch
+or publish that reference to another thread. An initializer's returned
+error is preserved; allocation failures map to allocation_failed and
+other thrown initializer exceptions to callback_failed. Failed startup
+joins the worker before returning and publishes no handle. Thread creation
+errors preserve their system error code.
+
+The worker owns normal dispatch. Copy its `sender()` capability to
+producers, rather than sharing the loop or wrapper itself. The initializer
+closure (including move-only captured state) remains alive through loop
+teardown and is destroyed before join returns. Retain scoped registrations
+and borrowed descriptor owners in suitably long-lived state; do not
+retain a service whose contract requires destruction before the loop in
+that closure. Never let callbacks borrow external state that will die
+before the worker has joined.
+
+The starting thread is the controller and the only thread allowed to call
+`request_stop()` or `join()`; other threads use the submission handle
+to request stop. Violations return wrong_thread, including self-join.
+`request_stop()` closes admission and wakes the blocked backend via the
+existing eventfd-backed sender, reports its typed result and requests the
+jthread stop token. A stop callback bridges a jthread's cooperative stop
+(including RAII destruction) to the same wake path. Stop remains terminal;
+the already-claimed callback may finish, queued unclaimed work is
+discarded. `join()` does not implicitly request stop; it waits for
+teardown and returns the actual run result, including callback or backend
+failures. Repeated joins return that same result. Destroy the wrapper
+on the controller; its jthread destructor requests stop and joins if
+necessary. A joinable wrapper destroyed on another thread terminates
+rather than detaching or self-joining. Destruction and join may block
+until an application callback returns; no forced cancellation is attempted.
+Start again with a new wrapper, not by reviving a stopped loop.
+
+When using coordinated Linux signals, create the signal service on its
+designated coordinating owner **before** starting any loop threads so
+they inherit the managed signal mask. Stop and join all such threads
+before closing that service and restoring the mask. The wrapper
+does not independently mutate process signal configuration or create a
+signal service, a thread pool, or a general job scheduler.
+
+Example (using the canonical namespace):
+
+```cpp
+auto worker = tinyevent::event_loop_thread::start(
+    {.backend = tinyevent::backend_kind::epoll});
+if (!worker) {
+    return std::unexpected(worker.error());
+}
+auto sender = (*worker)->sender();
+// Other threads may retain copies of sender and submit tasks.
+if (auto stopped = (*worker)->request_stop(); !stopped) {
+    return stopped;
+}
+return (*worker)->join();
+```

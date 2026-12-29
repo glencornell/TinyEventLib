@@ -26,6 +26,7 @@ add_library(tinyevent
     src/v2/registration.cpp
     src/v2/submission_handle.cpp
     src/v2/event_loop.cpp
+    src/v2/event_loop_thread.cpp
     src/v2/linux/unique_fd.cpp
     src/v2/linux/poll_backend.cpp
     src/v2/linux/epoll_backend.cpp

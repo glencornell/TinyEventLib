@@ -17,6 +17,7 @@ tinyevent_add_test(tinyevent_epoll_backend_test epoll_backend_test.cpp)
 tinyevent_add_test(tinyevent_signal_service_test signal_service_test.cpp)
 tinyevent_add_test(tinyevent_submission_test submission_test.cpp)
 tinyevent_add_test(tinyevent_timer_test timer_test.cpp)
+tinyevent_add_test(tinyevent_event_loop_thread_test event_loop_thread_test.cpp)
 
 # Compile each public header alone in a separate translation unit.
 file(GLOB_RECURSE public_headers CONFIGURE_DEPENDS
