@@ -46,12 +46,12 @@ public:
     }
     result<void> retire(registration_id id) override { return backend_->retire(id); }
     result<void> attach_wake(borrowed_fd fd) override { return backend_->attach_wake(fd); }
-    result<detail::ready_batch> wait(detail::wait_deadline deadline) override {
+    result<void> wait_into(detail::wait_deadline deadline, detail::ready_batch& batch) override {
         if (!deadline && !opened_) {
             opened_ = true;
             gate_.count_down();
         }
-        return backend_->wait(deadline);
+        return backend_->wait_into(deadline, batch);
     }
     void shutdown() noexcept override { backend_->shutdown(); }
 private:

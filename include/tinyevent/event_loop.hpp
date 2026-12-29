@@ -20,6 +20,10 @@ enum class backend_kind { poll, epoll };
 
 enum class loop_state { ready, running, stopping, stopped };
 
+// Bounded seals callback registration on the first dispatch and reserves
+// runtime-owned wait/queue storage before dispatch begins.
+enum class runtime_profile { general, bounded };
+
 struct loop_config {
     std::size_t task_capacity{1024};
     std::size_t tasks_per_turn{64};
@@ -27,6 +31,7 @@ struct loop_config {
     std::size_t readiness_per_turn{64};
     std::size_t timers_per_turn{64};
     backend_kind backend{backend_kind::poll};
+    runtime_profile profile{runtime_profile::general};
 };
 
 namespace detail {

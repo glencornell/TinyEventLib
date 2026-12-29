@@ -45,3 +45,18 @@ if(TINYEVENT_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests/v2)
 endif()
+
+option(TINYEVENT_BUILD_BENCHMARKS "Build instrumented runtime benchmarks" OFF)
+if(TINYEVENT_BUILD_BENCHMARKS)
+    if(TINYEVENT_ENABLE_SANITIZERS OR TINYEVENT_ENABLE_THREAD_SANITIZER)
+        message(FATAL_ERROR "Allocation-counting benchmarks require an unsanitized build.")
+    endif()
+    add_executable(tinyevent_runtime_benchmark
+        benchmarks/runtime_benchmark.cpp
+        tests/support/allocation_probe.cpp
+    )
+    target_include_directories(tinyevent_runtime_benchmark PRIVATE tests/support)
+    target_compile_definitions(tinyevent_runtime_benchmark PRIVATE TINYEVENT_COUNT_ALLOCATIONS)
+    target_link_libraries(tinyevent_runtime_benchmark PRIVATE tinyevent::tinyevent)
+    tinyevent_development_options(tinyevent_runtime_benchmark)
+endif()

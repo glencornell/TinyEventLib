@@ -44,5 +44,12 @@ thread-safe submission and cooperative stop handles, and optional structured
 worker ownership through `event_loop_thread` (`std::jthread`). See the
 [API contracts](docs/contracts.md) for current behavior and limitations.
 
+For a fixed registration topology, opt into `runtime_profile::bounded`
+during loop creation. Set capacities and register callbacks before the first
+dispatch; later registration admissions are rejected. The library reuses
+preallocated task nodes and wait/signal storage. This is not a hard real-time
+guarantee, and user callback construction/execution can allocate. See
+[performance measurements and benchmark instructions](docs/performance.md).
+
 Linux is the sole v2 implementation target. No io_uring support is planned.
 FreeRTOS feasibility is deferred until after the Linux release.

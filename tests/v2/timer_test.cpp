@@ -38,7 +38,7 @@ struct timer_backend final : detail::wait_backend {
     result<void> attach_wake(borrowed_fd) override { return {}; }
     void shutdown() noexcept override { closed = true; }
 
-    result<detail::ready_batch> wait(detail::wait_deadline deadline) override {
+    result<void> wait_into(detail::wait_deadline deadline, detail::ready_batch& batch) override {
         waits.push_back(deadline);
         // Deterministic virtual blocking wait: advance to the requested
         // deadline without wall-clock sleeps or changing the real clock.
@@ -48,7 +48,8 @@ struct timer_backend final : detail::wait_backend {
         if (*deadline > clock_.now) {
             clock_.now = *deadline;
         }
-        return detail::ready_batch{};
+        batch.clear();
+        return {};
     }
 
     test_clock& clock_;

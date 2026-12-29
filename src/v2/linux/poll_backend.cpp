@@ -75,32 +75,52 @@ public:
         return {};
     }
 
-    result<ready_batch> wait(wait_deadline deadline) override {
+    result<void> prepare(std::size_t capacity) override {
+        // One extra slot for the private wake descriptor.
+        if (capacity >= descriptors_.max_size() || capacity >= identities_.max_size()) {
+            return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
+        }
+        try {
+            descriptors_.reserve(capacity + 1);
+            identities_.reserve(capacity + 1);
+            prepared_ = true;
+            return {};
+        } catch (const std::bad_alloc&) {
+            return std::unexpected(make_error_code(runtime_errc::allocation_failed));
+        }
+    }
+
+    result<void> wait_into(wait_deadline deadline, ready_batch& batch) override {
         if (stopped_) {
             return std::unexpected(make_error_code(runtime_errc::stopped));
         }
         try {
             // One pollfd per subscription. Linux poll supports duplicated
             // fd numbers and applies each entry's own interest independently.
-            std::vector<pollfd> descriptors;
-            std::vector<registration_id> identities;
-            ready_batch batch;
-            descriptors.reserve(watches_.size() + (wake_ ? 1U : 0U));
-            identities.reserve(descriptors.capacity());
+            descriptors_.clear();
+            identities_.clear();
+            batch.clear();
+            const auto sources = watches_.size() + (wake_ ? 1U : 0U);
+            if (prepared_ && (sources > descriptors_.capacity() || sources > identities_.capacity() ||
+                              watches_.size() > batch.capacity())) {
+                return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
+            }
+            descriptors_.reserve(sources);
+            identities_.reserve(sources);
             if (wake_) {
-                descriptors.push_back(pollfd{wake_.native_handle(), POLLIN, 0});
-                identities.push_back({}); // Reserved internal wake identity.
+                descriptors_.push_back(pollfd{wake_.native_handle(), POLLIN, 0});
+                identities_.push_back({}); // Reserved internal wake identity.
             }
             batch.reserve(watches_.size());
             for (const auto& [id, entry] : watches_) {
-                descriptors.push_back(entry);
-                identities.push_back(id);
+                descriptors_.push_back(entry);
+                identities_.push_back(id);
             }
 
             while (true) {
                 const auto timeout = wait_timeout_ms(deadline);
-                const auto count = poll_call_(descriptors.data(),
-                    static_cast<nfds_t>(descriptors.size()), timeout);
+                const auto count = poll_call_(descriptors_.data(),
+                    static_cast<nfds_t>(descriptors_.size()), timeout);
                 if (count < 0) {
                     const auto error = errno;
                     if (error != EINTR) {
@@ -109,7 +129,7 @@ public:
                     // Interrupted waits are not errors. Recompute the remaining
                     // timeout, and yield an expired deadline to the dispatcher.
                     if (deadline && *deadline <= std::chrono::steady_clock::now()) {
-                        return batch;
+                        return {};
                     }
                     continue;
                 }
@@ -118,19 +138,19 @@ public:
                     if (deadline && *deadline > std::chrono::steady_clock::now()) {
                         continue;
                     }
-                    return batch;
+                    return {};
                 }
-                for (std::size_t i = 0; i < descriptors.size(); ++i) {
-                    const auto events = typed_events(descriptors[i].revents);
-                    if (!identities[i]) {
+                for (std::size_t i = 0; i < descriptors_.size(); ++i) {
+                    const auto events = typed_events(descriptors_[i].revents);
+                    if (!identities_[i]) {
                         if (any(events & (io_events::error | io_events::hangup | io_events::invalid))) {
                             return std::unexpected(std::make_error_code(std::errc::io_error));
                         }
                     } else if (any(events)) {
-                        batch.push_back({identities[i], events});
+                        batch.push_back({identities_[i], events});
                     }
                 }
-                return batch;
+                return {};
             }
         } catch (const std::bad_alloc&) {
             return std::unexpected(make_error_code(runtime_errc::allocation_failed));
@@ -159,8 +179,11 @@ public:
 private:
     const poll_function poll_call_;
     bool stopped_{false};
+    bool prepared_{false};
     borrowed_fd wake_;
     std::map<registration_id, pollfd> watches_;
+    std::vector<pollfd> descriptors_;
+    std::vector<registration_id> identities_;
 };
 
 } // namespace

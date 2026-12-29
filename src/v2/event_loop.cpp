@@ -39,6 +39,7 @@ struct event_loop::impl {
     std::size_t ready_index{0};
     loop_state state{loop_state::ready};
     bool executing{false};
+    bool sealed{false};
 
     [[nodiscard]] bool on_owner() const noexcept {
         return owner == std::this_thread::get_id();
@@ -74,6 +75,16 @@ struct event_loop::impl {
         }
         if (state == loop_state::stopping || submission->stop_requested()) {
             return std::unexpected(make_error_code(runtime_errc::stopping));
+        }
+        return {};
+    }
+
+    [[nodiscard]] result<void> admit_registration() const {
+        if (auto admitted = admit(); !admitted) {
+            return admitted;
+        }
+        if (sealed) {
+            return std::unexpected(make_error_code(runtime_errc::unsupported_operation));
         }
         return {};
     }
@@ -126,11 +137,10 @@ struct event_loop::impl {
             } else if (!deadlines.empty()) {
                 deadline = deadlines.begin()->first;
             }
-            auto ready = backend->wait(deadline);
+            auto ready = backend->wait_into(deadline, pending_ready);
             if (!ready) {
                 return std::unexpected(ready.error());
             }
-            pending_ready = std::move(*ready);
             ready_index = 0;
         }
 
@@ -244,7 +254,8 @@ result<std::unique_ptr<event_loop>> event_loop::create_with_backend(
     detail::clock_source clock) {
     if (!backend || !clock || config.task_capacity == 0 || config.tasks_per_turn == 0 ||
         config.registration_capacity == 0 || config.readiness_per_turn == 0 ||
-        config.timers_per_turn == 0) {
+        config.timers_per_turn == 0 ||
+        (config.profile != runtime_profile::general && config.profile != runtime_profile::bounded)) {
         return std::unexpected(make_error_code(runtime_errc::invalid_argument));
     }
     try {
@@ -258,6 +269,15 @@ result<std::unique_ptr<event_loop>> event_loop::create_with_backend(
         }
         auto data = std::make_unique<impl>(config, std::move(backend), std::move(clock),
                                           std::move(*submission));
+        if (config.profile == runtime_profile::bounded) {
+            if (config.registration_capacity > data->pending_ready.max_size()) {
+                return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
+            }
+            if (auto prepared = data->backend->prepare(config.registration_capacity); !prepared) {
+                return std::unexpected(prepared.error());
+            }
+            data->pending_ready.reserve(config.registration_capacity);
+        }
         return std::unique_ptr<event_loop>{new event_loop(std::move(data))};
     } catch (const std::bad_alloc&) {
         return std::unexpected(make_error_code(runtime_errc::allocation_failed));
@@ -284,7 +304,7 @@ submission_handle event_loop::sender() const noexcept {
 
 result<registration> event_loop::watch(
     borrowed_fd fd, io_events interest, io_callback callback) {
-    if (auto admitted = data_->admit(); !admitted) {
+    if (auto admitted = data_->admit_registration(); !admitted) {
         return std::unexpected(admitted.error());
     }
     if (!callback) {
@@ -303,7 +323,7 @@ result<registration> event_loop::watch(
 result<registration> detail::event_loop_access::watch_internal(
     event_loop& loop, borrowed_fd fd, io_events interest, ready_callback callback) {
     auto& data = *loop.data_;
-    if (auto admitted = data.admit(); !admitted) {
+    if (auto admitted = data.admit_registration(); !admitted) {
         return std::unexpected(admitted.error());
     }
     if (!fd || !valid_interest(interest) || !callback) {
@@ -381,6 +401,7 @@ result<void> event_loop::execute(bool single_turn) {
     if (data_->state == loop_state::stopped) {
         return std::unexpected(make_error_code(runtime_errc::stopped));
     }
+    data_->sealed = data_->config.profile == runtime_profile::bounded;
     data_->executing = true;
     data_->state = loop_state::running;
 
@@ -428,8 +449,12 @@ result<void> event_loop::stop() {
     return {};
 }
 
-result<void> detail::event_loop_access::admission(event_loop& loop) {
-    return loop.data_->admit();
+result<void> detail::event_loop_access::registration_admission(event_loop& loop) {
+    return loop.data_->admit_registration();
+}
+
+bool detail::event_loop_access::bounded(event_loop& loop) {
+    return loop.data_->config.profile == runtime_profile::bounded;
 }
 
 bool detail::event_loop_access::running(event_loop& loop) {
@@ -439,7 +464,7 @@ bool detail::event_loop_access::running(event_loop& loop) {
 result<registration> detail::event_loop_access::register_ready(
     event_loop& loop, io_callback callback) {
     auto& data = *loop.data_;
-    if (auto admitted = data.admit(); !admitted) {
+    if (auto admitted = data.admit_registration(); !admitted) {
         return std::unexpected(admitted.error());
     }
     if (!callback) {
@@ -461,7 +486,7 @@ result<registration> event_loop::schedule_at(clock_type::time_point deadline, ta
 
 result<registration> event_loop::schedule_relative(
     clock_type::duration delay, bool periodic, task callback) {
-    if (auto admitted = data_->admit(); !admitted) {
+    if (auto admitted = data_->admit_registration(); !admitted) {
         return std::unexpected(admitted.error());
     }
     if (!callback || (periodic && delay <= clock_type::duration::zero())) {
@@ -477,7 +502,7 @@ result<registration> event_loop::schedule_relative(
 
 result<registration> event_loop::schedule_timer(
     clock_type::time_point deadline, std::optional<clock_type::duration> period, task callback) {
-    if (auto admitted = data_->admit(); !admitted) {
+    if (auto admitted = data_->admit_registration(); !admitted) {
         return std::unexpected(admitted.error());
     }
     if (!callback) {

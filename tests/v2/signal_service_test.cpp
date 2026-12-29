@@ -148,8 +148,9 @@ public:
         return {};
     }
     result<void> update(registration_id, io_events) override { return {}; }
-    result<detail::ready_batch> wait(detail::wait_deadline) override {
-        return detail::ready_batch{{id_, io_events::error}};
+    result<void> wait_into(detail::wait_deadline, detail::ready_batch& batch) override {
+        batch = {{id_, io_events::error}};
+        return {};
     }
     result<void> attach_wake(borrowed_fd) override { return {}; }
     result<void> retire(registration_id) override { return {}; }

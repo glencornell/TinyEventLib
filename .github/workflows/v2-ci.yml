@@ -44,6 +44,8 @@ jobs:
           build_type="${{ matrix.profile }}"
           sanitizers=OFF
           thread_sanitizer=OFF
+          benchmarks=OFF
+          if [ "$build_type" = Release ]; then benchmarks=ON; fi
           if [ "$build_type" = Sanitizers ]; then
             build_type=Debug
             sanitizers=ON
@@ -57,6 +59,7 @@ jobs:
             -DCMAKE_CXX_FLAGS="$flags" \
             -DCMAKE_BUILD_TYPE="$build_type" \
             -DTINYEVENT_BUILD_TESTS=ON \
+            -DTINYEVENT_BUILD_BENCHMARKS="$benchmarks" \
             -DTINYEVENT_WARNINGS_AS_ERRORS=ON \
             -DTINYEVENT_ENABLE_SANITIZERS="$sanitizers" \
             -DTINYEVENT_ENABLE_THREAD_SANITIZER="$thread_sanitizer"
@@ -66,3 +69,6 @@ jobs:
         env:
           TSAN_OPTIONS: halt_on_error=1
         run: ctest --test-dir build --output-on-failure
+      - name: Benchmark (informational)
+        if: matrix.profile == 'Release'
+        run: ./build/tinyevent_runtime_benchmark

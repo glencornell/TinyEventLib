@@ -51,6 +51,7 @@ struct signal_service::impl {
     registration watch;
     detail::registration_registry<signal_callback> subscriptions;
     std::multimap<int, registration_id> index;
+    std::vector<registration_id> snapshot;
 
     [[nodiscard]] result<void> collect() {
         for (auto it = index.begin(); it != index.end();) {
@@ -109,8 +110,11 @@ struct signal_service::impl {
             // signal record, not the current one. Snapshot tokens, never
             // references into mutable callback storage.
             const auto range = index.equal_range(signal);
-            std::vector<registration_id> snapshot;
+            snapshot.clear();
             for (auto it = range.first; it != range.second; ++it) {
+                if (detail::event_loop_access::bounded(loop) && snapshot.size() == snapshot.capacity()) {
+                    return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
+                }
                 snapshot.push_back(it->second);
             }
             for (auto id : snapshot) {
@@ -153,6 +157,9 @@ result<std::unique_ptr<signal_service>> signal_service::create(
     if (*state != loop_state::ready) {
         return std::unexpected(make_error_code(runtime_errc::invalid_state));
     }
+    if (auto admitted = detail::event_loop_access::registration_admission(loop); !admitted) {
+        return std::unexpected(admitted.error());
+    }
     if (managed.empty() || config.subscription_capacity == 0 || config.signals_per_turn == 0) {
         return std::unexpected(make_error_code(runtime_errc::invalid_argument));
     }
@@ -160,6 +167,12 @@ result<std::unique_ptr<signal_service>> signal_service::create(
         auto service = std::unique_ptr<signal_service>(
             new signal_service(std::make_unique<impl>(loop, config)));
         auto& data = *service->data_;
+        if (detail::event_loop_access::bounded(loop)) {
+            if (config.subscription_capacity > data.snapshot.max_size()) {
+                return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
+            }
+            data.snapshot.reserve(config.subscription_capacity);
+        }
         if (::sigemptyset(&data.managed) == -1) {
             return std::unexpected(system_error_from_errno(errno));
         }
@@ -212,7 +225,7 @@ result<registration> signal_service::subscribe(int signal, signal_callback callb
     if (!data.owns_slot || data.closing) {
         return std::unexpected(make_error_code(runtime_errc::stopped));
     }
-    if (auto admitted = detail::event_loop_access::admission(data.loop); !admitted) {
+    if (auto admitted = detail::event_loop_access::registration_admission(data.loop); !admitted) {
         return std::unexpected(admitted.error());
     }
     if (!callback || !supported_signal(signal) || ::sigismember(&data.managed, signal) != 1) {

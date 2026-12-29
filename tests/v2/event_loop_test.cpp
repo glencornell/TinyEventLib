@@ -27,12 +27,13 @@ struct fake_backend final : detail::wait_backend {
     detail::ready_batch next;
     std::vector<registration_id> retired;
     bool closed{false};
-    result<detail::ready_batch> wait(detail::wait_deadline deadline) override {
+    result<void> wait_into(detail::wait_deadline deadline, detail::ready_batch& batch) override {
         waits.push_back(deadline);
         if (error) {
             return std::unexpected(error);
         }
-        return std::exchange(next, {});
+        batch = std::exchange(next, {});
+        return {};
     }
     result<void> add(registration_id, borrowed_fd, io_events) override { return {}; }
     result<void> update(registration_id, io_events) override { return {}; }

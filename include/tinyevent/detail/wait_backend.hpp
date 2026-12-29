@@ -55,7 +55,22 @@ public:
     [[nodiscard]] virtual result<void> add(
         registration_id id, borrowed_fd fd, io_events interest) = 0;
     [[nodiscard]] virtual result<void> update(registration_id id, io_events interest) = 0;
-    [[nodiscard]] virtual result<ready_batch> wait(wait_deadline deadline) = 0;
+    // Reuse caller-owned storage. The previous batch is exhausted before
+    // this call; implementations clear it and append the next snapshot.
+    [[nodiscard]] virtual result<void> wait_into(wait_deadline deadline, ready_batch& batch) = 0;
+    // Only the internal conformance tests need a standalone returned batch.
+    [[nodiscard]] result<ready_batch> wait(wait_deadline deadline) {
+        ready_batch batch;
+        auto waited = wait_into(deadline, batch);
+        if (!waited) {
+            return std::unexpected(waited.error());
+        }
+        return batch;
+    }
+    // Strict profile must reserve all scratch capacity before dispatch.
+    [[nodiscard]] virtual result<void> prepare(std::size_t) {
+        return std::unexpected(make_error_code(runtime_errc::unsupported_operation));
+    }
     // A private wake fd, not a user registration or callback. Wait returns
     // even if only this descriptor is readable; the owner drains it.
     [[nodiscard]] virtual result<void> attach_wake(borrowed_fd fd) = 0;
@@ -74,7 +89,8 @@ struct event_loop_access {
         return event_loop::create_with_backend(config, std::move(backend), std::move(clock));
     }
     [[nodiscard]] static bool running(event_loop& loop);
-    [[nodiscard]] static result<void> admission(event_loop& loop);
+    [[nodiscard]] static result<void> registration_admission(event_loop& loop);
+    [[nodiscard]] static bool bounded(event_loop& loop);
     [[nodiscard]] static result<registration> register_ready(
         event_loop& loop, io_callback callback);
     [[nodiscard]] static result<registration> watch_internal(

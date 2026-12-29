@@ -116,7 +116,21 @@ public:
         return changed;
     }
 
-    result<ready_batch> wait(wait_deadline deadline) override {
+    result<void> prepare(std::size_t capacity) override {
+        if (capacity >= native_.max_size() ||
+            capacity >= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
+        }
+        try {
+            native_.reserve(capacity + 1);
+            prepared_ = true;
+            return {};
+        } catch (const std::bad_alloc&) {
+            return std::unexpected(make_error_code(runtime_errc::allocation_failed));
+        }
+    }
+
+    result<void> wait_into(wait_deadline deadline, ready_batch& ready) override {
         if (!epoll_) {
             return std::unexpected(make_error_code(runtime_errc::stopped));
         }
@@ -125,18 +139,22 @@ public:
             if (sources > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
                 return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
             }
-            std::vector<epoll_event> native(std::max<std::size_t>(1, sources));
-            ready_batch ready;
+            const auto native_size = std::max<std::size_t>(1, sources);
+            if (prepared_ && native_size > native_.capacity()) {
+                return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
+            }
+            native_.resize(native_size);
+            ready.clear();
             while (true) {
-                const int count = wait_call_(epoll_.native_handle(), native.data(),
-                    static_cast<int>(native.size()), wait_timeout_ms(deadline));
+                const int count = wait_call_(epoll_.native_handle(), native_.data(),
+                    static_cast<int>(native_.size()), wait_timeout_ms(deadline));
                 if (count < 0) {
                     const auto error = errno;
                     if (error != EINTR) {
                         return std::unexpected(system_error_from_errno(error));
                     }
                     if (deadline && *deadline <= std::chrono::steady_clock::now()) {
-                        return ready;
+                        return {};
                     }
                     continue;
                 }
@@ -144,7 +162,7 @@ public:
                     continue;
                 }
                 for (int index = 0; index < count; ++index) {
-                    const auto& occurrence = native[static_cast<std::size_t>(index)];
+                    const auto& occurrence = native_[static_cast<std::size_t>(index)];
                     if (occurrence.data.u64 == 0) {
                         if ((occurrence.events & (EPOLLERR | EPOLLHUP)) != 0) {
                             return std::unexpected(std::make_error_code(std::errc::io_error));
@@ -159,11 +177,14 @@ public:
                     for (const auto& [id, interest] : found->second.subscriptions) {
                         const auto report = events & (interest | io_events::error | io_events::hangup);
                         if (any(report)) {
+                            if (prepared_ && ready.size() == ready.capacity()) {
+                                return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
+                            }
                             ready.push_back({id, report});
                         }
                     }
                 }
-                return ready;
+                return {};
             }
         } catch (const std::bad_alloc&) {
             return std::unexpected(make_error_code(runtime_errc::allocation_failed));
@@ -241,7 +262,9 @@ private:
     unique_fd epoll_;
     const epoll_wait_function wait_call_;
     group_map groups_;
+    std::vector<epoll_event> native_;
     borrowed_fd wake_;
+    bool prepared_{false};
     std::uint64_t next_token_{1};
 };
 

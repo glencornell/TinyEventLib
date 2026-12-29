@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <new>
+#include <iterator>
 #include <sys/eventfd.h>
 #include <unistd.h>
 #include <utility>
@@ -11,6 +12,12 @@ namespace tinyevent {
 namespace detail {
 
 result<std::shared_ptr<submission_state>> submission_state::create(std::size_t capacity) {
+    if (capacity == 0) {
+        return std::unexpected(make_error_code(runtime_errc::invalid_argument));
+    }
+    if (capacity > std::list<task>{}.max_size()) {
+        return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
+    }
     const int raw = ::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (raw == -1) {
         return std::unexpected(system_error_from_errno(errno));
@@ -46,37 +53,60 @@ result<void> submission_state::notify_locked() noexcept {
     return {};
 }
 
-result<void> submission_state::post(task work) {
-    // Any rejected callback storage is destroyed after releasing the mutex.
-    task rejected;
+void submission_state::recycle(std::list<task>& slot) {
+    // User-defined move/destruction can re-enter the sender. Do not execute
+    // either while holding mutex_. A node is leased until recycled.
+    slot.front() = nullptr;
     const std::lock_guard lock{mutex_};
-    if (closed_) {
-        return std::unexpected(make_error_code(runtime_errc::stopped));
+    if (!closed_) {
+        free_.splice(free_.end(), slot);
     }
-    if (stopping_) {
-        return std::unexpected(make_error_code(runtime_errc::stopping));
+}
+
+result<void> submission_state::post(task work) {
+    std::list<task> slot;
+    {
+        const std::lock_guard lock{mutex_};
+        if (closed_) {
+            return std::unexpected(make_error_code(runtime_errc::stopped));
+        }
+        if (stopping_) {
+            return std::unexpected(make_error_code(runtime_errc::stopping));
+        }
+        if (!work) {
+            return std::unexpected(make_error_code(runtime_errc::invalid_argument));
+        }
+        if (free_.empty()) {
+            return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
+        }
+        slot.splice(slot.end(), free_, free_.begin());
     }
-    if (!work) {
-        return std::unexpected(make_error_code(runtime_errc::invalid_argument));
-    }
-    if (queue_.size() >= capacity_) {
-        return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
-    }
-    const bool was_empty = queue_.empty();
-    try {
-        queue_.push_back(std::move(work));
-    } catch (const std::bad_alloc&) {
-        return std::unexpected(make_error_code(runtime_errc::allocation_failed));
-    }
-    if (was_empty) {
-        auto wake = notify_locked();
-        if (!wake) {
-            rejected = std::move(queue_.back());
-            queue_.pop_back();
-            return wake;
+
+    // Move into a private, preallocated node without executing user code
+    // under the lock. Only publication defines FIFO order and acceptance.
+    slot.front() = std::move(work);
+    result<void> outcome;
+    {
+        const std::lock_guard lock{mutex_};
+        if (closed_) {
+            outcome = std::unexpected(make_error_code(runtime_errc::stopped));
+        } else if (stopping_) {
+            outcome = std::unexpected(make_error_code(runtime_errc::stopping));
+        } else {
+            const bool was_empty = queue_.empty();
+            queue_.splice(queue_.end(), slot);
+            if (was_empty) {
+                outcome = notify_locked();
+                if (!outcome) {
+                    slot.splice(slot.end(), queue_, std::prev(queue_.end()));
+                }
+            }
         }
     }
-    return {};
+    if (!slot.empty()) {
+        recycle(slot);
+    }
+    return outcome;
 }
 
 result<void> submission_state::request_stop() {
@@ -99,12 +129,16 @@ std::size_t submission_state::pending() const {
 }
 
 task submission_state::claim() {
-    const std::lock_guard lock{mutex_};
-    if (stopping_ || queue_.empty()) {
-        return {};
+    std::list<task> slot;
+    {
+        const std::lock_guard lock{mutex_};
+        if (stopping_ || queue_.empty()) {
+            return {};
+        }
+        slot.splice(slot.end(), queue_, queue_.begin());
     }
-    auto work = std::move(queue_.front());
-    queue_.pop_front();
+    auto work = std::move(slot.front());
+    recycle(slot);
     return work;
 }
 
@@ -141,6 +175,7 @@ void submission_state::close() noexcept {
         stopping_ = true;
         closed_ = true;
         discarded.splice(discarded.end(), queue_);
+        discarded.splice(discarded.end(), free_);
         (void)wake_.reset();
     }
 }

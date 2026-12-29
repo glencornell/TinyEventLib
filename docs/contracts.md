@@ -161,9 +161,9 @@ when tasks, ready notifications, due timers, or stop are pending; its idle
 wait has no periodic polling. The separate sender capability supports
 cross-thread post and stop requests. Linux poll is the default wait
 implementation; epoll is explicitly selectable. Public descriptor watches,
-timers and signal delivery share one owner-thread scheduling path. The current queue,
-registration map, deadline table, and ready batches may allocate; the bounded
-steady-state profile will be measured and developed separately.
+timers and signal delivery share one owner-thread scheduling path. Task queue
+storage is reserved at loop creation. Registration and ready-batch growth in
+general mode may allocate; see the bounded profile below.
 
 
 ## Linux descriptor readiness (TV-06)
@@ -189,8 +189,8 @@ descriptor identities can be captured by separate callbacks.
 
 Repeated watches of the same fd number are independent subscriptions, each
 with its own registration ID and interest mask. poll uses one entry per
-subscription, including duplicates; a future epoll implementation must
-aggregate interests at the kernel descriptor level and distribute reports
+subscription, including duplicates; epoll aggregates interests at the
+kernel descriptor level and distributes reports
 to individual tokens. No ordering across distinct subscriptions is promised.
 A successful interest change drops any undispatched snapshot for that token;
 the next wait observes its new interests. Cancellation prevents all future
@@ -209,9 +209,11 @@ conversion rounds up rather than truncates and caps individual waits at
 INT_MAX, continuing if a distant deadline is not yet reached. EINTR retries
 with the remaining deadline (or yields when expired); other syscall failures
 preserve errno and stop the loop. Kernel waiting never executes application
-callbacks. The current poll backend snapshots descriptor and identity
-arrays for each wait and may allocate. Both backends include a private
-eventfd wake source independent of user registration capacity.
+callbacks. Poll snapshots descriptor and identity arrays into reusable
+storage; epoll reuses its native event buffer. The loop reuses its ready
+batch. General mode can grow these buffers on demand; bounded mode reserves
+their maximum capacity at startup. Both backends include a private eventfd
+wake source independent of user registration capacity.
 
 
 ## Monotonic timers (TV-07)
@@ -252,9 +254,10 @@ fires once, not once for each period it missed. The recurrence calculation
 uses nonnegative unsigned elapsed ticks and remainder arithmetic with
 checked final addition, even across the signed clock's range. Periodic
 rescheduling reuses the existing deadline-table node; callback storage is
-retained rather than rebuilt. Timer admissions, cancellations, and the
-overall dispatcher may still allocate; no hard real-time or zero-allocation
-claim is made. Timers share the backend's absolute wait deadline; no timerfd
+retained rather than rebuilt. New timer admissions can allocate; bounded
+mode admits timers only during setup and reuses existing periodic nodes
+during dispatch. Cancellation can release previously allocated storage.
+No hard real-time claim is made. Timers share the backend's absolute wait deadline; no timerfd
 is needed for this implementation. A private injectable monotonic clock and
 fake backend make scheduling tests deterministic. Real poll integration is
 also exercised with a one-shot deadline.
@@ -343,8 +346,12 @@ offers `post(task)` and `request_stop()`; a dead or stopped sender rejects
 post with stopped, and repeated stop requests succeed idempotently.
 
 A single bounded FIFO and mutex serialize admission and stop. Queue capacity
-counts unclaimed tasks. An accepted post becomes one queued callback, never
-inline execution, and can still be discarded by terminal stop or fail-stop.
+counts preallocated task nodes, including any temporarily leased by an
+in-flight producer or claim operation. A competing producer may observe
+capacity_exhausted while another producer is preparing a node; it may retry.
+Publication under the mutex defines FIFO acceptance order. An accepted post
+becomes one queued callback, never inline execution, and can still be
+discarded by terminal stop or fail-stop.
 An empty callback, exhausted capacity, stopping or closed admission returns
 the corresponding typed error. A successful stop request closes admission
 immediately under the mutex; the owner observes the request before dispatch
@@ -366,14 +373,18 @@ and never waits while a prior readiness batch or runnable work is pending.
 A producer racing the decision to wait either observes a nonempty queue or
 writes a wake. There is no fixed-period polling or additional worker thread.
 
-No application callback or callback-capture destruction executes under the
-queue mutex. Queue entries are moved out for dispatch, and shutdown detaches
-unclaimed entries before releasing their captures. Admission closes first,
-the loop shuts down its backend, and only then is eventfd closed under the
-same mutex used for producer writes. An in-flight sender operation retains
-only the shared submission state, not a raw loop pointer. The queue uses
-ordinary allocating standard-library containers; low-allocation/bounded
-steady-state performance is still a separate verification work package.
+No application callback or callable move/destruction executes under the
+queue mutex. A free list of empty task nodes is allocated at loop creation
+in both profiles; nodes are leased, populated outside the mutex and spliced
+into the FIFO on admission. Claim detaches a node before moving its callable,
+then recycles the empty node before invoking the callback. Shutdown detaches
+unclaimed entries and free nodes before releasing them. Admission closes
+first, the loop shuts down its backend, and only then is eventfd closed
+under the same mutex used for producer writes. An in-flight sender operation
+retains only its shared submission state and leased node, not a raw loop
+pointer; if stop races publication the submission is rejected. The queue
+does not grow at runtime, but construction/move/destruction of a user-supplied
+callable can itself allocate.
 CI includes a dedicated Clang ThreadSanitizer profile in addition to
 Debug, Release and ASan/UBSan for both compilers.
 
@@ -441,3 +452,67 @@ if (auto stopped = (*worker)->request_stop(); !stopped) {
 }
 return (*worker)->join();
 ```
+
+## Bounded steady-state profile (TV-12)
+
+Select `loop_config::profile = runtime_profile::bounded` with either
+`backend_kind::poll` or `backend_kind::epoll`. The default general profile
+still permits dynamic registration. Bounded mode has a setup phase, then
+**permanently seals new registration admission at the first `run()` or
+`run_once()`**, including subsequent ready states between nonblocking turns.
+A worker loop's initializer is its setup phase. Construct owned callback
+objects and register watches, one-shot/periodic timers, and optional signal
+service/subscriptions during setup. Once sealed, an otherwise admissible
+new watch, schedule, signal service or subscription returns
+`runtime_errc::unsupported_operation`; it is not deferred or silently
+allocated. Interest changes, scoped cancellation, unwatch, eligible signal
+service close, and terminal stop remain supported. No reset/unseal operation
+exists. Create a new loop to reconfigure registration topology.
+
+| Storage | Setup | Sealed phase |
+| --- | --- | --- |
+| Task FIFO | Exactly task_capacity empty list nodes allocated at creation (both profiles) | Lease/splice/recycle; no growth |
+| Readiness and timer registries | At most registration_capacity live/retiring map records per category; each owns a control block and callable | Find, dispatch, cancel, retire; no new records |
+| Timer deadlines | One map node per admitted timer | Extract/reinsert existing periodic node; erase one-shots and cancelled timers |
+| Poll native arrays | Reserve registration_capacity + 1 entries (private wake included) | Reuse snapshots |
+| Epoll native array | Reserve registration_capacity + 1 entries | Reuse kernel event buffer and existing descriptor-group maps |
+| Ready batch | Reserve registration_capacity entries | Retain partial batches; at most one notification per subscription per kernel wait |
+| Signal snapshot | Reserve subscription_capacity entries when service is created | Reuse snapshot; no new subscriptions |
+
+Capacity overflow during setup returns capacity_exhausted; a failed
+allocation returns allocation_failed. Cancelled records may occupy capacity
+until normal retirement. Task capacity exhaustion can occur in either phase
+and is ordinary backpressure. Bounded setup uses standard containers and
+normal allocations; no PMR arena, fallback allocator, or custom callable
+storage is introduced. Not all registry slots are allocated up front:
+records and callback storage are allocated only when actually registered
+during setup, before sealing. Registration identities/control blocks are
+never recycled into a different subscription.
+
+After setup, library-owned task queue operations and ordinary dispatch of
+pre-registered callbacks do not need to allocate. Posting is permitted
+from the owner and other threads, including move of a preconstructed
+`task`. Constructing a `std::move_only_function` from a large or unsuitable
+callable can allocate **before the API is entered**; there is no portable
+query for its storage policy. Callers that need allocation-free submission
+must construct allocating task objects before entering their measured path,
+or verify their callable construction separately. Moving/destroying a
+user-defined target, user callback logic, exception construction, and
+external dependencies are outside the library-owned guarantee. Retirement
+and terminal shutdown can deallocate storage (including arbitrary captured
+user resources); this is a zero-new-allocation profile, not a no-heap-access
+or constant-time profile. System calls can allocate kernel memory; the
+mutex may contend, the OS may preempt the owner, and callback duration,
+scheduler latency and page faults have no maximum guaranteed here.
+
+The test executable `tinyevent_bounded_profile_test` checks allocation
+requests using executable-local replacements for ordinary, array, aligned
+and nothrow C++ new/delete in unsanitized Debug and Release builds. The
+functional tests also run under sanitizers without overriding their
+allocation interceptors. Measurements include the first dispatch (no
+warm-up), partial ready batches and duplicate fd watches, periodic
+rescheduling, cancellation and retirement, signal delivery, queue
+backpressure/reuse, cross-thread wake and cooperative shutdown. This counts
+C++ new requests, **not** direct C malloc or kernel allocation. See
+[performance measurements](performance.md) for the reproducible benchmark
+and observed results. No latency threshold or hard real-time claim is made.
