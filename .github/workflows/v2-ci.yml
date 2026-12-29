@@ -75,3 +75,65 @@ jobs:
       - name: Benchmark (informational)
         if: matrix.profile == 'Release'
         run: ./build/tinyevent_runtime_benchmark
+
+  package-test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [gcc-14, clang-19]
+        linkage: [static, shared]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14 cmake
+          if [ "${{ matrix.toolchain }}" = "clang-19" ]; then
+            sudo apt-get install -y clang-19
+          fi
+      - name: Build library only
+        shell: bash
+        run: |
+          compiler=g++-14
+          flags=""
+          shared=OFF
+          if [ "${{ matrix.toolchain }}" = "clang-19" ]; then
+            compiler=clang++-19
+            flags="--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14"
+          fi
+          if [ "${{ matrix.linkage }}" = shared ]; then shared=ON; fi
+          cmake -S . -B package-build \
+            -DCMAKE_CXX_COMPILER="$compiler" \
+            -DCMAKE_CXX_FLAGS="$flags" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS="$shared" \
+            -DCMAKE_INSTALL_LIBDIR=lib \
+            -DTINYEVENT_INSTALL=ON \
+            -DTINYEVENT_BUILD_TESTS=OFF \
+            -DTINYEVENT_BUILD_EXAMPLES=OFF \
+            -DTINYEVENT_BUILD_BENCHMARKS=OFF \
+            -DTINYEVENT_WARNINGS_AS_ERRORS=ON
+          cmake --build package-build --parallel 2
+      - name: Relocate package and build independent consumers
+        shell: bash
+        run: |
+          compiler=g++-14
+          flags=""
+          shared=OFF
+          if [ "${{ matrix.toolchain }}" = "clang-19" ]; then
+            compiler=clang++-19
+            flags="--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14"
+          fi
+          if [ "${{ matrix.linkage }}" = shared ]; then shared=ON; fi
+          cmake "-DBUILD_DIR=$PWD/package-build" "-DSOURCE_DIR=$PWD" \
+            "-DCXX=$compiler" "-DCXX_FLAGS=$flags" "-DSHARED=$shared" \
+            -P tests/consumer/check_install.cmake
+      - name: Shared-library conformance
+        if: matrix.linkage == 'shared'
+        run: |
+          cmake -S . -B package-build -DTINYEVENT_BUILD_TESTS=ON
+          cmake --build package-build --parallel 2
+          ctest --test-dir package-build --output-on-failure
