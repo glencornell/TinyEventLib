@@ -34,6 +34,8 @@ struct fake_backend final : detail::wait_backend {
         }
         return std::exchange(next, {});
     }
+    result<void> add(registration_id, borrowed_fd, io_events) override { return {}; }
+    result<void> update(registration_id, io_events) override { return {}; }
     result<void> wake() override { return {}; }
     result<void> retire(registration_id id) override { retired.push_back(id); return {}; }
     void shutdown() noexcept override { closed = true; }
@@ -151,21 +153,21 @@ int main() {
     using access = detail::event_loop_access;
     std::vector<int> dispatch_order;
     registration first_ready;
-    auto first = access::register_ready(**mixed, [&](std::uint32_t events) {
-        check(events == 7, "event bits preserved");
+    auto first = access::register_ready(**mixed, [&](io_events events) {
+        check(events == (io_events::readable | io_events::writable | io_events::priority), "event bits preserved");
         dispatch_order.push_back(20);
         check(first_ready.cancel().has_value(), "self cancel readiness");
     });
     check(first.has_value(), "register readiness");
     first_ready = std::move(*first);
-    auto second = access::register_ready(**mixed, [&](std::uint32_t) {
+    auto second = access::register_ready(**mixed, [&](io_events) {
         dispatch_order.push_back(21);
     });
-    auto cancelled = access::register_ready(**mixed, [&](std::uint32_t) {
+    auto cancelled = access::register_ready(**mixed, [&](io_events) {
         check(false, "cancelled readiness invoked");
     });
     check(second.has_value() && cancelled.has_value(), "register more readiness");
-    source->next = {{first_ready.id(), 7}, {second->id(), 9}, {cancelled->id(), 1}};
+    source->next = {{first_ready.id(), io_events::readable | io_events::writable | io_events::priority}, {second->id(), io_events::readable | io_events::error}, {cancelled->id(), io_events::readable}};
     check(cancelled->cancel().has_value(), "cancel before wait");
     const auto due = std::chrono::steady_clock::time_point::min();
     auto first_timer = access::schedule_at(**mixed, due, [&] { dispatch_order.push_back(30); });
@@ -233,11 +235,11 @@ int main() {
     auto* throwing_source = throwing_backend.get();
     auto io_failure = access::create({}, std::move(throwing_backend));
     check(io_failure.has_value(), "readiness failure loop");
-    auto throwing_ready = access::register_ready(**io_failure, [](std::uint32_t) {
+    auto throwing_ready = access::register_ready(**io_failure, [](io_events) {
         throw std::runtime_error{"ready"};
     });
     check(throwing_ready.has_value(), "register throwing readiness callback");
-    throwing_source->next = {{throwing_ready->id(), 1}};
+    throwing_source->next = {{throwing_ready->id(), io_events::readable}};
     auto io_error = (*io_failure)->run_once();
     check(!io_error && io_error.error() == runtime_errc::callback_failed &&
           !throwing_ready->active() && throwing_source->closed, "readiness fail-stop");

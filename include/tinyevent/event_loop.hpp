@@ -1,5 +1,8 @@
 #pragma once
 
+#include <tinyevent/io_events.hpp>
+#include <tinyevent/linux/unique_fd.hpp>
+#include <tinyevent/registration.hpp>
 #include <tinyevent/result.hpp>
 #include <tinyevent/task.hpp>
 
@@ -38,6 +41,13 @@ public:
 
     [[nodiscard]] result<loop_state> state() const noexcept;
     [[nodiscard]] result<void> post(task work);
+    // Borrowed descriptor; retain the returned registration and cancel it
+    // before closing or replacing the descriptor on the owner thread.
+    [[nodiscard]] result<registration> watch(
+        borrowed_fd fd, io_events interest, io_callback callback);
+    // Retains identity; discards pending reports for this watch on success.
+    [[nodiscard]] result<void> update_watch(
+        const registration& handle, io_events interest);
     [[nodiscard]] result<void> run();
     [[nodiscard]] result<void> run_once();
     [[nodiscard]] result<void> stop();

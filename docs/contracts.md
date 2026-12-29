@@ -159,11 +159,56 @@ execution time or total CPU cycles. This is not a hard real-time guarantee.
 run_once never requests a blocking wait. run does not request a blocking wait
 when tasks, ready notifications, due timers, or stop are pending; its idle
 wait has no periodic polling. It is intentionally not yet stoppable from a
-different thread. The next readiness ticket replaces the task-only idle wait
-with the Linux poll backend and exposes typed I/O watches. The internal
-readiness and one-shot timer hooks validate common scheduling and retirement
-without exposing provisional I/O or timer APIs. The timer ticket adds public
+different thread. The Linux poll backend is the default wait implementation and exposes typed
+I/O watches. The internal one-shot timer hooks validate common scheduling and retirement
+without exposing provisional timer APIs. The timer ticket adds public
 scheduling, an injectable clock, and recurring deadline policy. The later
 eventfd ticket supplies the cross-thread wake path. The current queue,
 registration map, deadline table, and ready batches may allocate; the bounded
 steady-state profile will be measured and developed separately.
+
+
+## Linux descriptor readiness (TV-06)
+
+`event_loop::watch(borrowed_fd, io_events, io_callback)` returns a scoped
+registration, and `update_watch(registration, io_events)` changes its interests
+without replacing its identity. Both are owner-thread operations. A handle
+must match the actual registry control block, not merely a numeric token;
+foreign, cancelled, timer, and empty handles are rejected. Empty callbacks,
+invalid fd numbers and unknown/output-only interest bits fail; the backend
+also checks that the fd is open via F_GETFD, preserving the original errno.
+A failed registration rolls back the unpublished record and consumes no
+registration capacity.
+
+Request readable, writable, and priority in any combination (or none).
+Always receive applicable error, hangup and invalid notifications regardless
+of requested interests. Readability may coexist with hangup or error; the
+consumer decides whether to drain available data or cancel. Invalid indicates
+POLLNVAL, usually a violated borrow lifetime. Cancel an invalid or terminal
+watch once handled to avoid repeatedly dispatching level-triggered readiness.
+A callback may examine the complete typed mask; independent device/group
+descriptor identities can be captured by separate callbacks.
+
+Repeated watches of the same fd number are independent subscriptions, each
+with its own registration ID and interest mask. poll uses one entry per
+subscription, including duplicates; a future epoll implementation must
+aggregate interests at the kernel descriptor level and distribute reports
+to individual tokens. No ordering across distinct subscriptions is promised.
+A successful interest change drops any undispatched snapshot for that token;
+the next wait observes its new interests. Cancellation prevents all future
+claims, including buffered notifications. Repeated nonblocking turns report
+level-triggered readiness until the application drains it, changes interest,
+or cancels. Borrowed descriptors are not closed and their status/descriptor
+flags are not modified. Cancel before closing or replacing a watched fd
+on the owner thread; do not close concurrently with a wait. Off-owner
+abandonment does not synchronize borrowed descriptor teardown.
+
+The backend receives absolute steady-clock deadlines; an absent deadline
+blocks indefinitely, an expired deadline uses a zero timeout. Millisecond
+conversion rounds up rather than truncates and caps individual waits at
+INT_MAX, continuing if a distant deadline is not yet reached. EINTR retries
+with the remaining deadline (or yields when expired); other syscall failures
+preserve errno and stop the loop. Kernel waiting never executes application
+callbacks. The current poll backend snapshots descriptor and identity
+arrays for each wait and may allocate. Cross-thread wake is not implemented
+until TV-10.

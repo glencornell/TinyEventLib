@@ -138,6 +138,28 @@ public:
         }
     }
 
+    // IDs are local to a registry. Validate the control block, not just the
+    // numeric ID, before applying a public handle to this registry.
+    [[nodiscard]] bool owns_live(const registration& handle) const noexcept {
+        const auto state = handle.state_.lock();
+        if (!state) {
+            return false;
+        }
+        const auto it = records_.find(handle.id_);
+        return it != records_.end() && it->second.state == state && state->live();
+    }
+
+    // Roll back a just-created record which was never published to a caller
+    // or installed in a backend. This can run during another callback.
+    void rollback_unpublished(registration_id id) noexcept {
+        const auto it = records_.find(id);
+        if (it != records_.end()) {
+            it->second.state->cancel();
+            auto removed = records_.extract(it);
+            (void)removed;
+        }
+    }
+
     // Called after dispatch and backend retirement. Detach nodes before
     // destroying callback captures; their destructors may cancel other handles.
     [[nodiscard]] result<std::size_t> collect_retired() {

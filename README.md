@@ -36,9 +36,9 @@ The public CMake target is `tinyevent::tinyevent`. The canonical namespace is
 Version 1 source, tests and examples are not part of this build. They remain
 temporarily in the branch for reference until their replacements are covered,
 and will remain available in Git history. No compatibility layer is planned.
-The new event loop currently supports owner-thread task submission and
-bounded dispatch; descriptor watches, public timers, and cross-thread
-submission will arrive in the subsequent work packages. See the
+The new event loop supports owner-thread task submission, bounded dispatch,
+and Linux poll-based descriptor watches; public timers and cross-thread
+submission will arrive in subsequent work packages. See the
 [API contracts](docs/contracts.md) for current behavior and limitations.
 
 Linux is the sole v2 implementation target. No io_uring support is planned.

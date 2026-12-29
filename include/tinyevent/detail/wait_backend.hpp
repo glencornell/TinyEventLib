@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -16,18 +17,44 @@ using wait_deadline = std::optional<std::chrono::steady_clock::time_point>;
 
 // The backend reports identities and event bits, never calls application code.
 // No deadline means wait indefinitely; an elapsed deadline means don't block.
-// Future Linux backends will supply the typed I/O flags and descriptor watches.
+// The backend owns only its own resources, never the watched descriptors.
 struct ready_notification {
     registration_id id;
-    std::uint32_t events;
+    io_events events;
 };
 
 using ready_batch = std::vector<ready_notification>;
-using ready_callback = std::move_only_function<void(std::uint32_t)>;
+using ready_callback = io_callback;
+
+[[nodiscard]] constexpr bool valid_interest(io_events events) noexcept {
+    constexpr auto allowed = io_events::readable | io_events::writable | io_events::priority;
+    return (events & allowed) == events;
+}
+
+// Convert an absolute steady-clock deadline to Linux millisecond wait
+// semantics without overflowing on distant deadlines or truncating early.
+[[nodiscard]] inline int wait_timeout_ms(wait_deadline deadline,
+    std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) noexcept {
+    using namespace std::chrono;
+    if (!deadline) {
+        return -1;
+    }
+    if (*deadline <= now) {
+        return 0;
+    }
+    constexpr auto limit = milliseconds{std::numeric_limits<int>::max()};
+    if (now <= steady_clock::time_point::max() - limit && *deadline > now + limit) {
+        return std::numeric_limits<int>::max();
+    }
+    return static_cast<int>(ceil<milliseconds>(*deadline - now).count());
+}
 
 class wait_backend {
 public:
     virtual ~wait_backend() = default;
+    [[nodiscard]] virtual result<void> add(
+        registration_id id, borrowed_fd fd, io_events interest) = 0;
+    [[nodiscard]] virtual result<void> update(registration_id id, io_events interest) = 0;
     [[nodiscard]] virtual result<ready_batch> wait(wait_deadline deadline) = 0;
     [[nodiscard]] virtual result<void> wake() = 0;
     // Retire cancelled registrations before reclaiming their callback storage.

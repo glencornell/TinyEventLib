@@ -1,14 +1,13 @@
 #include <tinyevent/event_loop.hpp>
 #include <tinyevent/detail/callback.hpp>
+#include <tinyevent/detail/linux/poll_backend.hpp>
 #include <tinyevent/detail/registration_registry.hpp>
 #include <tinyevent/detail/wait_backend.hpp>
 
 #include <algorithm>
 #include <chrono>
-#include <condition_variable>
 #include <deque>
 #include <exception>
-#include <mutex>
 #include <map>
 #include <new>
 #include <system_error>
@@ -16,51 +15,6 @@
 #include <utility>
 
 namespace tinyevent {
-namespace {
-
-// The task-only core can wait without spinning, even before descriptor support
-// is added. The poll backend replaces this default in the next I/O ticket.
-class idle_backend final : public detail::wait_backend {
-public:
-    result<detail::ready_batch> wait(detail::wait_deadline deadline) override {
-        try {
-            std::unique_lock lock{mutex_};
-            if (deadline) {
-                cv_.wait_until(lock, *deadline, [this] { return notified_; });
-            } else {
-                cv_.wait(lock, [this] { return notified_; });
-            }
-            notified_ = false;
-            return detail::ready_batch{};
-        } catch (const std::system_error& error) {
-            return std::unexpected(error.code());
-        }
-    }
-
-    result<void> retire(registration_id) override { return {}; }
-    void shutdown() noexcept override {}
-
-    result<void> wake() override {
-        try {
-            {
-                const std::lock_guard lock{mutex_};
-                notified_ = true;
-            }
-            cv_.notify_one();
-            return {};
-        } catch (const std::system_error& error) {
-            return std::unexpected(error.code());
-        }
-    }
-
-private:
-    std::mutex mutex_;
-    std::condition_variable cv_;
-    bool notified_{false};
-};
-
-} // namespace
-
 struct event_loop::impl {
     impl(loop_config config_, std::unique_ptr<detail::wait_backend> backend_)
         : config(config_), backend(std::move(backend_)),
@@ -176,6 +130,9 @@ struct event_loop::impl {
                                           pending_ready.size() - ready_index);
         for (std::size_t i = 0; i < ready_limit && state == loop_state::running; ++i) {
             const auto notification = pending_ready[ready_index++];
+            if (!notification.id) {
+                continue; // A successful interest update invalidated this snapshot.
+            }
             auto invoked = readiness.dispatch(notification.id,
                 [events = notification.events](detail::ready_callback& callback) {
                     return detail::invoke_callback(callback, events);
@@ -219,7 +176,11 @@ event_loop::~event_loop() noexcept {
 
 result<std::unique_ptr<event_loop>> event_loop::create(loop_config config) {
     try {
-        return create_with_backend(config, std::make_unique<idle_backend>());
+        auto backend = detail::make_poll_backend();
+        if (!backend) {
+            return std::unexpected(backend.error());
+        }
+        return create_with_backend(config, std::move(*backend));
     } catch (const std::bad_alloc&) {
         return std::unexpected(make_error_code(runtime_errc::allocation_failed));
     } catch (const std::system_error& error) {
@@ -265,6 +226,49 @@ result<void> event_loop::post(task work) {
     } catch (const std::bad_alloc&) {
         return std::unexpected(make_error_code(runtime_errc::allocation_failed));
     }
+}
+
+result<registration> event_loop::watch(
+    borrowed_fd fd, io_events interest, io_callback callback) {
+    if (auto admitted = data_->admit(); !admitted) {
+        return std::unexpected(admitted.error());
+    }
+    if (!fd || !detail::valid_interest(interest) || !callback) {
+        return std::unexpected(make_error_code(runtime_errc::invalid_argument));
+    }
+    auto registered = data_->readiness.add(std::move(callback));
+    if (!registered) {
+        return registered;
+    }
+    const auto id = registered->id();
+    auto installed = data_->backend->add(id, fd, interest);
+    if (!installed) {
+        data_->readiness.rollback_unpublished(id);
+        return std::unexpected(installed.error());
+    }
+    return registered;
+}
+
+result<void> event_loop::update_watch(const registration& handle, io_events interest) {
+    if (auto admitted = data_->admit(); !admitted) {
+        return admitted;
+    }
+    if (!detail::valid_interest(interest)) {
+        return std::unexpected(make_error_code(runtime_errc::invalid_argument));
+    }
+    if (!data_->readiness.owns_live(handle)) {
+        return std::unexpected(make_error_code(runtime_errc::invalid_registration));
+    }
+    auto updated = data_->backend->update(handle.id(), interest);
+    if (!updated) {
+        return updated;
+    }
+    for (auto i = data_->ready_index; i < data_->pending_ready.size(); ++i) {
+        if (data_->pending_ready[i].id == handle.id()) {
+            data_->pending_ready[i].id = {};
+        }
+    }
+    return {};
 }
 
 result<void> event_loop::run() {
