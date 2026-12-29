@@ -1,0 +1,59 @@
+# 3 sequential trials per configuration, 400 blocks per trial
+Linux 6.18.64 x86_64 GNU/Linux
+model name	: AMD EPYC 9V74 80-Core Processor
+g++ (Debian 14.2.0-19) 14.2.0
+available_cpu_count=9
+trial=1 backend=poll mode=owner-only
+backend=poll worker=no blocks=400 acks=0 timer_calls=401 pump_calls=800 backpressure=1 estimated_coalesced=4 elapsed_ms=2026.32 phase_window_us=0.391 cpp_new=0
+timer_lateness_us p50=743.511 p99=4312.15 max=11777.4
+injection_to_sink_us p50=26.87 p99=436.299 max=3588.73
+trial=1 backend=poll mode=worker
+backend=poll worker=yes blocks=400 acks=400 timer_calls=400 pump_calls=800 backpressure=0 estimated_coalesced=2 elapsed_ms=2011.28 phase_window_us=0.881 cpp_new=0
+timer_lateness_us p50=670.245 p99=2766.96 max=5212.05
+injection_to_sink_us p50=43.295 p99=671.099 max=2418.31
+injection_to_ack_us p50=106.31 p99=2550.9 max=6447.49
+trial=1 backend=epoll mode=owner-only
+backend=epoll worker=no blocks=400 acks=0 timer_calls=400 pump_calls=800 backpressure=0 estimated_coalesced=2 elapsed_ms=2012.52 phase_window_us=0.46 cpp_new=0
+timer_lateness_us p50=691.555 p99=2451.95 max=5159.12
+injection_to_sink_us p50=33.059 p99=869.958 max=1842.8
+trial=1 backend=epoll mode=worker
+backend=epoll worker=yes blocks=400 acks=400 timer_calls=400 pump_calls=800 backpressure=0 estimated_coalesced=6 elapsed_ms=2031.57 phase_window_us=0.51 cpp_new=0
+timer_lateness_us p50=700.327 p99=2952.22 max=11412.6
+injection_to_sink_us p50=60.642 p99=1100.08 max=6525.38
+injection_to_ack_us p50=120.522 p99=2611.51 max=5987.41
+trial=2 backend=poll mode=owner-only
+backend=poll worker=no blocks=400 acks=0 timer_calls=401 pump_calls=800 backpressure=1 estimated_coalesced=4 elapsed_ms=2026.69 phase_window_us=0.431 cpp_new=0
+timer_lateness_us p50=785.783 p99=4477.19 max=9597.55
+injection_to_sink_us p50=27.973 p99=552.975 max=1712.85
+trial=2 backend=poll mode=worker
+backend=poll worker=yes blocks=400 acks=400 timer_calls=402 pump_calls=800 backpressure=2 estimated_coalesced=5 elapsed_ms=2036.31 phase_window_us=0.451 cpp_new=0
+timer_lateness_us p50=689.203 p99=2956.87 max=16000.5
+injection_to_sink_us p50=47.632 p99=1563.06 max=9478.47
+injection_to_ack_us p50=121.283 p99=1829 max=7527.53
+trial=2 backend=epoll mode=owner-only
+backend=epoll worker=no blocks=400 acks=0 timer_calls=400 pump_calls=800 backpressure=0 estimated_coalesced=0 elapsed_ms=2001.38 phase_window_us=0.451 cpp_new=0
+timer_lateness_us p50=693.628 p99=2514.75 max=3747.95
+injection_to_sink_us p50=33.811 p99=424.44 max=2331.29
+trial=2 backend=epoll mode=worker
+backend=epoll worker=yes blocks=400 acks=400 timer_calls=401 pump_calls=800 backpressure=1 estimated_coalesced=4 elapsed_ms=2025.94 phase_window_us=0.43 cpp_new=0
+timer_lateness_us p50=708.113 p99=3375.26 max=20880.7
+injection_to_sink_us p50=57.707 p99=1120.56 max=2579.22
+injection_to_ack_us p50=153.883 p99=1566.42 max=8178.66
+trial=3 backend=poll mode=owner-only
+backend=poll worker=no blocks=400 acks=0 timer_calls=402 pump_calls=800 backpressure=2 estimated_coalesced=8 elapsed_ms=2050.47 phase_window_us=0.451 cpp_new=0
+timer_lateness_us p50=750.354 p99=3540.31 max=26084.8
+injection_to_sink_us p50=25.398 p99=850.013 max=6180.53
+trial=3 backend=poll mode=worker
+backend=poll worker=yes blocks=400 acks=400 timer_calls=400 pump_calls=800 backpressure=0 estimated_coalesced=1 elapsed_ms=2005.9 phase_window_us=0.53 cpp_new=0
+timer_lateness_us p50=703.147 p99=2466.4 max=7486.72
+injection_to_sink_us p50=42.584 p99=1050.17 max=3848.51
+injection_to_ack_us p50=112.61 p99=1892.38 max=4435.75
+trial=3 backend=epoll mode=owner-only
+backend=epoll worker=no blocks=400 acks=0 timer_calls=401 pump_calls=800 backpressure=1 estimated_coalesced=2 elapsed_ms=2016.32 phase_window_us=0.751 cpp_new=0
+timer_lateness_us p50=693.837 p99=3427.29 max=8206.28
+injection_to_sink_us p50=33.381 p99=285.151 max=8245.95
+trial=3 backend=epoll mode=worker
+backend=epoll worker=yes blocks=400 acks=400 timer_calls=401 pump_calls=800 backpressure=1 estimated_coalesced=0 elapsed_ms=2006.65 phase_window_us=0.421 cpp_new=0
+timer_lateness_us p50=683.84 p99=2126.8 max=4951.22
+injection_to_sink_us p50=57.987 p99=734.238 max=1248.08
+injection_to_ack_us p50=146.29 p99=1951.59 max=3063.5

@@ -193,3 +193,10 @@ from the measured path.
   with the target consumer workload during TV-14 (#15), then measure there
   before making release performance claims. No hard-real-time claim is
   made; no arbitrary latency threshold is imposed in CI.
+
+TV-14 follow-up: the [hardware-independent audio and I/O integration pilot](audio-io-integration.md)
+measures a 5 ms nominal periodic synthetic workload including native
+aggregate readiness and optional worker round trips. The results show
+zero counted C++ allocations in the measured bounded path but missed
+nominal slots on a shared host. Consumer hardware/SLO validation remains a
+separate gate; the microbenchmarks and pilot are not real-time guarantees.

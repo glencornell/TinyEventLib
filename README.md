@@ -52,6 +52,12 @@ guarantee, and user callback construction/execution can allocate. See
 [performance measurements and benchmark instructions](docs/performance.md).
 See the [reliability acceptance suite](docs/reliability.md) for deterministic
 failure injection, lifetime and stress coverage, and verification limits.
+For a runnable hardware-independent audio/control-plane workload, see
+[the integration pilot](docs/audio-io-integration.md). Build it with
+`-DTINYEVENT_BUILD_EXAMPLES=ON` (also built when tests are enabled). It
+exercises complete native readiness sets, bounded periodic processing,
+backpressure and coordinated signals on poll and epoll; it does not
+claim actual ALSA/RTP hardware performance.
 
 Linux is the sole v2 implementation target. No io_uring support is planned.
 FreeRTOS feasibility is deferred until after the Linux release.
