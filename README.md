@@ -1,12 +1,42 @@
-# Tiny Event Library
+# TinyEventLib 2.0
 
-This is a rewrite of the event processing loop in Qt Core using C++20.  It's not a clone of Qt and was not intended to
-be one.  Rather, I wrote it as a way to educate myself on modern C++ and explore how the Qt framework could work if it
-were implemented in C++20.
+Small, modern C++23 event runtime for Linux. This branch is the intentionally
+breaking replacement for the original Qt-inspired educational project.
+It is **under development**, not a production-ready release.
 
-Don't use this. Use Qt or CopperSpice instead. It's not thread safe and is missing a ton of features. Having said that,
-I would like to port this to Arduino as a fun exercise.
+The implementation roadmap is in [the v2 design plan](docs/TinyEventLib-2.0-Plan.md)
+and [tracking issue #1](https://github.com/glencornell/TinyEventLib/issues/1).
 
-# TODO:
-- [ ] Implement QSignal using function_ref & add suppoprt for capturing class instance and method pointers.
-- [ ] Support signals/slots across multiple threads.
+## Build environment
+
+- CMake 3.25 or newer
+- C++23 compiler and standard library; the configure-time check requires
+  `std::expected` including monadic operations, `std::move_only_function`,
+  `std::jthread` / stop tokens, and `std::invoke_r`.
+- GCC 14 with libstdc++ 14 is the initial baseline. Clang 19 with libstdc++ 14
+  is the second CI configuration. Older toolchains are not assumed supported;
+  passing the feature probe is necessary but not a guarantee of full support.
+- Linux; no external runtime or test-framework dependency.
+
+For example:
+
+```sh
+cmake -S . -B build -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_BUILD_TYPE=Debug
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+Use `-DTINYEVENT_BUILD_TESTS=OFF` when embedding the library or when tests
+are not needed. `-DTINYEVENT_WARNINGS_AS_ERRORS=ON` enables strict project
+warnings; `-DTINYEVENT_ENABLE_SANITIZERS=ON` instruments supported GNU/Clang builds.
+
+The public CMake target is `tinyevent::tinyevent`. The canonical namespace is
+`tinyevent`; `#include <tinyevent/tv.hpp>` opts into the shorthand `tv`.
+
+Version 1 source, tests and examples are not part of this build. They remain
+temporarily in the branch for reference until their replacements are covered,
+and will remain available in Git history. No compatibility layer is planned.
+New examples will be added when there is a runtime API to demonstrate.
+
+Linux is the sole v2 implementation target. No io_uring support is planned.
+FreeRTOS feasibility is deferred until after the Linux release.

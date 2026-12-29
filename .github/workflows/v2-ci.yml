@@ -1,0 +1,58 @@
+name: TinyEventLib v2 CI
+
+on:
+  push:
+    branches: [v2]
+  pull_request:
+    branches: [v2]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [gcc-14, clang-19]
+        profile: [Debug, Release, Sanitizers]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14 cmake
+          if [ "${{ matrix.toolchain }}" = "clang-19" ]; then
+            sudo apt-get install -y clang-19
+          fi
+      - name: Configure
+        shell: bash
+        run: |
+          compiler=g++-14
+          flags=""
+          if [ "${{ matrix.toolchain }}" = "clang-19" ]; then
+            compiler=clang++-19
+            flags="--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14"
+          fi
+          build_type="${{ matrix.profile }}"
+          sanitizers=OFF
+          if [ "$build_type" = Sanitizers ]; then
+            build_type=Debug
+            sanitizers=ON
+          fi
+          "$compiler" --version
+          cmake -S . -B build \
+            -DCMAKE_CXX_COMPILER="$compiler" \
+            -DCMAKE_CXX_FLAGS="$flags" \
+            -DCMAKE_BUILD_TYPE="$build_type" \
+            -DTINYEVENT_BUILD_TESTS=ON \
+            -DTINYEVENT_WARNINGS_AS_ERRORS=ON \
+            -DTINYEVENT_ENABLE_SANITIZERS="$sanitizers"
+      - name: Build
+        run: cmake --build build --parallel 2
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

@@ -1,29 +1,33 @@
 cmake_minimum_required(VERSION 3.25)
-project(QtLite)
+project(TinyEventLib VERSION 2.0.0 LANGUAGES CXX)
 
-# Define custom build types
-set(CMAKE_CONFIGURATION_TYPES "Debug;Release;Profiling;Coverage;MemCheck" CACHE STRING "Build types" FORCE)
-
-# Ensure CMake respects custom build types
-if(NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE Debug CACHE STRING "Choose the type of build" FORCE)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "TinyEventLib 2.0 currently supports Linux only.")
 endif()
 
-# Specify the C++ standard
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED True)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Create the custom target for all unit and integration tests
-enable_testing()
-add_custom_target(check
-    COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure --timeout 20s
-    COMMENT "Running all tests with output on failure and a timeout of 20 seconds"
-  )
+option(TINYEVENT_BUILD_TESTS "Build TinyEventLib's dependency-free tests" ${PROJECT_IS_TOP_LEVEL})
+option(TINYEVENT_WARNINGS_AS_ERRORS "Treat project warnings as errors" OFF)
+option(TINYEVENT_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
-# Create global compiler and linker options
-set(GLOBAL_COVERAGE_COMPILE_OPTIONS -O0 --coverage -fno-inline -fno-inline-small-functions -fno-default-inline -g)
-include(cmake/coverage.cmake)
+find_package(Threads REQUIRED)
+include(cmake/CheckCxx23.cmake)
+include(cmake/Development.cmake)
 
-add_subdirectory(src)
-add_subdirectory(examples)
-add_subdirectory(tests)
+# The foundation is header-only until the first compiled runtime components land.
+add_library(tinyevent INTERFACE)
+add_library(tinyevent::tinyevent ALIAS tinyevent)
+target_compile_features(tinyevent INTERFACE cxx_std_23)
+target_include_directories(tinyevent INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(tinyevent INTERFACE Threads::Threads)
+
+if(TINYEVENT_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests/v2)
+endif()
