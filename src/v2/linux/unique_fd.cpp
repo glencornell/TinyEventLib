@@ -30,7 +30,11 @@ result<unique_fd> unique_fd::adopt(int fd) noexcept {
     }
     // Verify it is open without changing status/descriptor flags. The caller
     // must already possess exclusive ownership; this cannot detect aliases.
-    if (::fcntl(fd, F_GETFD) == -1) {
+    int flags;
+    do {
+        flags = ::fcntl(fd, F_GETFD);
+    } while (flags == -1 && errno == EINTR);
+    if (flags == -1) {
         const int error = errno;
         return std::unexpected(system_error_from_errno(error));
     }

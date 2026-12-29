@@ -36,3 +36,31 @@ if(NOT TINYEVENT_ENABLE_SANITIZERS AND NOT TINYEVENT_ENABLE_THREAD_SANITIZER)
     target_sources(tinyevent_bounded_profile_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/support/allocation_probe.cpp")
     target_compile_definitions(tinyevent_bounded_profile_test PRIVATE TINYEVENT_COUNT_ALLOCATIONS)
 endif()
+
+if(NOT BUILD_SHARED_LIBS)
+    tinyevent_add_test(tinyevent_fault_injection_test
+        fault_injection_test.cpp
+        "${PROJECT_SOURCE_DIR}/tests/support/syscall_faults.cpp")
+    target_include_directories(tinyevent_fault_injection_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
+    if(NOT TINYEVENT_ENABLE_SANITIZERS AND NOT TINYEVENT_ENABLE_THREAD_SANITIZER)
+        target_sources(tinyevent_fault_injection_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/support/allocation_probe.cpp")
+        target_compile_definitions(tinyevent_fault_injection_test PRIVATE TINYEVENT_COUNT_ALLOCATIONS)
+    endif()
+    foreach(symbol fcntl close eventfd epoll_create1 epoll_ctl signalfd pthread_sigmask read write)
+        target_link_options(tinyevent_fault_injection_test PRIVATE "LINKER:--wrap=${symbol}")
+    endforeach()
+endif()
+
+tinyevent_add_test(tinyevent_reliability_test reliability_test.cpp)
+set_tests_properties(tinyevent_reliability_test PROPERTIES TIMEOUT 60)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_test(NAME tinyevent_nodiscard_contract
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCXX=${CMAKE_CXX_COMPILER}"
+            "-DCXX_FLAGS=${CMAKE_CXX_FLAGS}"
+            "-DINCLUDE_DIR=${PROJECT_SOURCE_DIR}/include"
+            "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/nodiscard_probe.cpp"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/check_nodiscard.cmake")
+    set_tests_properties(tinyevent_nodiscard_contract PROPERTIES TIMEOUT 120)
+endif()

@@ -50,6 +50,8 @@ dispatch; later registration admissions are rejected. The library reuses
 preallocated task nodes and wait/signal storage. This is not a hard real-time
 guarantee, and user callback construction/execution can allocate. See
 [performance measurements and benchmark instructions](docs/performance.md).
+See the [reliability acceptance suite](docs/reliability.md) for deterministic
+failure injection, lifetime and stress coverage, and verification limits.
 
 Linux is the sole v2 implementation target. No io_uring support is planned.
 FreeRTOS feasibility is deferred until after the Linux release.

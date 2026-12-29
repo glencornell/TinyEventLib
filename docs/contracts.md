@@ -29,10 +29,9 @@ A registration owns its callback, not implicitly every object referenced by it.
 
 The dispatcher calls application callbacks at a controlled boundary. A thrown
 std::bad_alloc maps to allocation_failed; any other thrown exception maps to
-callback_failed. The proposed loop policy is fail-stop: finish safe retirement
+callback_failed. The loop policy is fail-stop: finish safe retirement
 of active callback state and return that error from run/run_once rather than
-continue dispatching further application callbacks. The loop ticket implements
-and tests the full state transition. No exception unwinds through dispatcher
+continue dispatching further application callbacks. The regression suite tests the full state transition. No exception unwinds through dispatcher
 internals.
 
 Cancellation is an explicit operation, not an exception. Once effective,
@@ -57,8 +56,8 @@ capability from portable task and result headers.
 - An empty owner or borrower has native descriptor -1. A nonnegative number
   describes a handle, not a proof of kernel liveness.
 - unique_fd::adopt accepts exclusive ownership of an already-open descriptor,
-  checks that it exists without altering flags, and reports failure without
-  taking ownership. The caller must not subsequently close the descriptor or
+  checks that it exists without altering flags (retrying interrupted F_GETFD),
+  and reports failure without taking ownership. The caller must not subsequently close the descriptor or
   give it to a second owner. Duplication, where needed, creates a new descriptor.
 - The owner is move-only. Move transfers the descriptor; replacing an owner
   closes its previous descriptor. release transfers the native descriptor and
@@ -122,9 +121,12 @@ dispatch budgets, and fail-stop callback-error policy.
 `event_loop::create(loop_config)` returns explicit unique ownership of a
 noncopyable, nonmovable loop. The creating thread is the owner. State queries,
 post, run, run_once, and stop reject non-owner threads without accessing
-mutable dispatcher state. Destruction must not race any operation or take
-place inside a callback; a wrong-thread destruction after synchronized
-handoff is not a substitute for owner-thread stop.
+mutable dispatcher state. Destruction must not race any operation.
+Destroy a live loop only on its owner thread; destroying it from another
+thread or recursively inside dispatch terminates rather than releasing
+owner-affine callback resources on the wrong thread. A terminally stopped
+loop may be transferred for destruction after a synchronized handoff.
+Such a handoff is not a substitute for owner-thread stop.
 
 - **ready:** accepts tasks and registrations; run/run_once can start.
 - **running:** executes callbacks only on the owner thread; owner posting
@@ -380,7 +382,8 @@ into the FIFO on admission. Claim detaches a node before moving its callable,
 then recycles the empty node before invoking the callback. Shutdown detaches
 unclaimed entries and free nodes before releasing them. Admission closes
 first, the loop shuts down its backend, and only then is eventfd closed
-under the same mutex used for producer writes. An in-flight sender operation
+under the same mutex used for producer writes. Partial setup likewise
+destroys the backend before releasing the wake descriptor it borrowed. An in-flight sender operation
 retains only its shared submission state and leased node, not a raw loop
 pointer; if stop races publication the submission is rejected. The queue
 does not grow at runtime, but construction/move/destruction of a user-supplied

@@ -4,12 +4,27 @@
 #include <atomic>
 #include <cstdlib>
 #include <new>
+#include <optional>
 
 namespace {
 std::atomic<std::size_t> calls{0};
+thread_local std::optional<std::size_t> remaining;
+thread_local bool failed{false};
+
+void count_and_inject() {
+    calls.fetch_add(1, std::memory_order_relaxed);
+    if (remaining) {
+        if (*remaining == 0) {
+            remaining.reset();
+            failed = true;
+            throw std::bad_alloc{};
+        }
+        --*remaining;
+    }
+}
 
 void* allocate(std::size_t size) {
-    calls.fetch_add(1, std::memory_order_relaxed);
+    count_and_inject();
     if (void* ptr = std::malloc(size == 0 ? 1 : size)) {
         return ptr;
     }
@@ -17,7 +32,7 @@ void* allocate(std::size_t size) {
 }
 
 void* allocate_aligned(std::size_t size, std::align_val_t alignment) {
-    calls.fetch_add(1, std::memory_order_relaxed);
+    count_and_inject();
     void* ptr = nullptr;
     if (::posix_memalign(&ptr, static_cast<std::size_t>(alignment), size == 0 ? 1 : size) == 0) {
         return ptr;
@@ -29,6 +44,13 @@ void* allocate_aligned(std::size_t size, std::align_val_t alignment) {
 std::size_t tinyevent::test::allocation_count() noexcept {
     return calls.load(std::memory_order_relaxed);
 }
+
+void tinyevent::test::fail_allocation_after(std::size_t successes) noexcept {
+    remaining = successes;
+    failed = false;
+}
+void tinyevent::test::clear_allocation_failure() noexcept { remaining.reset(); }
+bool tinyevent::test::allocation_failure_fired() noexcept { return failed; }
 
 void* operator new(std::size_t size) { return allocate(size); }
 void* operator new[](std::size_t size) { return allocate(size); }

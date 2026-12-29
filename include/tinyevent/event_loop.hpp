@@ -41,6 +41,8 @@ struct event_loop_access;
 
 // Construct and operate on one owner thread. Stop is terminal; create a new
 // loop to restart. Use sender() for cross-thread submission/stop.
+// Destroy a live loop on its owner; after terminal stop a synchronized
+// ownership handoff for destruction is permitted.
 class event_loop final {
 public:
     using clock_type = std::chrono::steady_clock;

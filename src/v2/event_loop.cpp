@@ -24,14 +24,17 @@ struct event_loop::impl {
 
     impl(loop_config config_, std::unique_ptr<detail::wait_backend> backend_,
          detail::clock_source clock_, std::shared_ptr<detail::submission_state> submission_)
-        : config(config_), backend(std::move(backend_)), clock(std::move(clock_)),
-          submission(std::move(submission_)), readiness(config.registration_capacity), timers(config.registration_capacity) {}
+        : config(config_), submission(std::move(submission_)), backend(std::move(backend_)),
+          clock(std::move(clock_)), readiness(config.registration_capacity),
+          timers(config.registration_capacity) {}
 
     const loop_config config;
     const std::thread::id owner{std::this_thread::get_id()};
+    // A backend borrows submission's wake descriptor. Member destruction
+    // must also preserve this order if construction/setup fails before run.
+    std::shared_ptr<detail::submission_state> submission;
     std::unique_ptr<detail::wait_backend> backend;
     detail::clock_source clock;
-    std::shared_ptr<detail::submission_state> submission;
     detail::registration_registry<detail::ready_callback> readiness;
     detail::registration_registry<timer_entry> timers;
     std::multimap<std::chrono::steady_clock::time_point, registration_id> deadlines;
@@ -60,10 +63,8 @@ struct event_loop::impl {
         ready_index = 0;
         // Shut down registered callbacks only after active dispatch returned.
         // Backend shutdown happens before releasing any callback storage.
-        if (on_owner()) {
-            (void)readiness.shutdown();
-            (void)timers.shutdown();
-        }
+        (void)readiness.shutdown();
+        (void)timers.shutdown();
     }
 
     [[nodiscard]] result<void> admit() const {
@@ -223,7 +224,10 @@ event_loop::event_loop(std::unique_ptr<impl> data) noexcept
 
 event_loop::~event_loop() noexcept {
     // Destruction must not race other operations or occur inside a callback.
-    if (data_->executing) {
+    if (data_->executing ||
+        (!data_->on_owner() && data_->state != loop_state::stopped)) {
+        // A live loop's callback and borrowed-resource teardown belongs to
+        // the owner. A synchronized handoff of a stopped loop is harmless.
         std::terminate();
     }
     data_->finish_stop();
@@ -263,11 +267,14 @@ result<std::unique_ptr<event_loop>> event_loop::create_with_backend(
         if (!submission) {
             return std::unexpected(submission.error());
         }
-        auto attached = backend->attach_wake((*submission)->wake_descriptor());
+        // Declare after submission so a failed attachment or impl allocation
+        // destroys the backend before it releases the borrowed wake fd.
+        auto owned_backend = std::move(backend);
+        auto attached = owned_backend->attach_wake((*submission)->wake_descriptor());
         if (!attached) {
             return std::unexpected(attached.error());
         }
-        auto data = std::make_unique<impl>(config, std::move(backend), std::move(clock),
+        auto data = std::make_unique<impl>(config, std::move(owned_backend), std::move(clock),
                                           std::move(*submission));
         if (config.profile == runtime_profile::bounded) {
             if (config.registration_capacity > data->pending_ready.max_size()) {

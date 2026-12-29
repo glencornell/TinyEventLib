@@ -65,7 +65,8 @@ void mixed_dispatch(backend_kind backend) {
     auto second = make_pipe();
     // Deterministic timer progression using a real backend in nonblocking
     // turns. Include duplicate watches and a batch larger than turn budget.
-    event_loop::clock_type::time_point now{};
+    // Keep the injected clock's nonblocking deadlines in the actual past.
+    auto now = event_loop::clock_type::time_point::min();
     auto waiter = backend == backend_kind::poll ? detail::make_poll_backend()
                                                 : detail::make_epoll_backend();
     auto loop = take(detail::event_loop_access::create(
