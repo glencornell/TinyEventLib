@@ -286,3 +286,46 @@ dispatch point; it does not authorize closing the fd immediately. A
 retirement kernel error is observable and fails the loop rather than
 silently retaining a stale kernel subscription. As before, the application
 must not close a borrowed descriptor concurrently with the loop.
+
+## Coordinated Linux signals (TV-09)
+
+Include `tinyevent/linux/signal_service.hpp`. Create exactly one
+`signal_service` on a ready event loop's owner thread, passing a nonempty
+fixed set selected from SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGUSR1, SIGUSR2.
+Duplicate or unsupported signals (including SIGKILL/SIGSTOP, synchronous
+faults, real-time and other categories) are rejected. No conventional async
+signal handler is installed. A process-wide reservation prevents competing
+coordinators in this library.
+
+Create before spawning workers so POSIX mask inheritance blocks the managed
+set there as well. All other application threads that may receive a managed
+signal must be coordinated by the application; this service cannot change
+the masks of already-running threads. The owner must not independently
+change its mask during service lifetime. Subscribe only to the fixed set;
+each subscription has a scoped registration and a stable identity.
+Callbacks execute on the designated loop owner, with a configurable
+signal-record drain budget and bounded subscription capacity. Ordinary
+POSIX signals may coalesce in the kernel; they are not a reliable per-send
+message queue. A subscription added during delivery becomes eligible on the
+next signal record; cancelled subscriptions are skipped. A callback may
+stop the loop; remaining delivery ceases after the current callback.
+
+The service owns a nonblocking close-on-exec signalfd and a private loop
+watch. Kernel read and setup failures retain typed errors; application
+callback failures obey the normal fail-stop policy. Subscription callbacks
+are retained until service close, even if the loop has stopped, and no
+longer dispatch after loop stop. The loop must outlive the service.
+Stop/join all participating workers and quiesce signal producers before
+closing on the coordinating thread outside dispatch. Explicit close
+synchronously unregisters the watch (or uses the already-stopped backend),
+closes the descriptor, invalidates subscriptions and restores the exact
+previous mask, also on supported setup failures. If unregister fails,
+ownership is retained so the caller can stop the loop and retry close.
+Destruction is RAII on the owner but terminates rather than silently
+leaking a mask on a violated teardown contract or unreportable cleanup
+failure. Prefer checking explicit close. Pending managed signals are NOT
+discarded by teardown; if previously unblocked they may take their normal
+POSIX disposition on mask restoration. The application must arrange
+quiescence or a suitable prior disposition/mask before close. The service
+neither installs handlers nor attempts to consume another thread's
+thread-directed pending signals.

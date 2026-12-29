@@ -24,7 +24,7 @@ struct ready_notification {
 };
 
 using ready_batch = std::vector<ready_notification>;
-using ready_callback = io_callback;
+using ready_callback = std::move_only_function<result<void>(io_events)>;
 
 [[nodiscard]] constexpr bool valid_interest(io_events events) noexcept {
     constexpr auto allowed = io_events::readable | io_events::writable | io_events::priority;
@@ -72,7 +72,9 @@ struct event_loop_access {
         return event_loop::create_with_backend(config, std::move(backend), std::move(clock));
     }
     [[nodiscard]] static result<registration> register_ready(
-        event_loop& loop, ready_callback callback);
+        event_loop& loop, io_callback callback);
+    [[nodiscard]] static result<registration> watch_internal(
+        event_loop& loop, borrowed_fd fd, io_events interest, ready_callback callback);
 };
 
 } // namespace tinyevent::detail

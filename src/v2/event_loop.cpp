@@ -143,7 +143,7 @@ struct event_loop::impl {
             }
             auto invoked = readiness.dispatch(notification.id,
                 [events = notification.events](detail::ready_callback& callback) {
-                    return detail::invoke_callback(callback, events);
+                    return callback(events);
                 });
             if (!invoked) {
                 return std::unexpected(invoked.error());
@@ -264,17 +264,36 @@ result<registration> event_loop::watch(
     if (auto admitted = data_->admit(); !admitted) {
         return std::unexpected(admitted.error());
     }
-    if (!fd || !detail::valid_interest(interest) || !callback) {
+    if (!callback) {
         return std::unexpected(make_error_code(runtime_errc::invalid_argument));
     }
-    auto registered = data_->readiness.add(std::move(callback));
+    try {
+        return detail::event_loop_access::watch_internal(*this, fd, interest,
+            [callback = std::move(callback)](io_events events) mutable {
+                return detail::invoke_callback(callback, events);
+            });
+    } catch (const std::bad_alloc&) {
+        return std::unexpected(make_error_code(runtime_errc::allocation_failed));
+    }
+}
+
+result<registration> detail::event_loop_access::watch_internal(
+    event_loop& loop, borrowed_fd fd, io_events interest, ready_callback callback) {
+    auto& data = *loop.data_;
+    if (auto admitted = data.admit(); !admitted) {
+        return std::unexpected(admitted.error());
+    }
+    if (!fd || !valid_interest(interest) || !callback) {
+        return std::unexpected(make_error_code(runtime_errc::invalid_argument));
+    }
+    auto registered = data.readiness.add(std::move(callback));
     if (!registered) {
         return registered;
     }
     const auto id = registered->id();
-    auto installed = data_->backend->add(id, fd, interest);
+    auto installed = data.backend->add(id, fd, interest);
     if (!installed) {
-        data_->readiness.rollback_unpublished(id);
+        data.readiness.rollback_unpublished(id);
         return std::unexpected(installed.error());
     }
     return registered;
@@ -378,7 +397,7 @@ result<void> event_loop::stop() {
 }
 
 result<registration> detail::event_loop_access::register_ready(
-    event_loop& loop, ready_callback callback) {
+    event_loop& loop, io_callback callback) {
     auto& data = *loop.data_;
     if (auto admitted = data.admit(); !admitted) {
         return std::unexpected(admitted.error());
@@ -386,7 +405,14 @@ result<registration> detail::event_loop_access::register_ready(
     if (!callback) {
         return std::unexpected(make_error_code(runtime_errc::invalid_argument));
     }
-    return data.readiness.add(std::move(callback));
+    try {
+        return data.readiness.add(ready_callback{
+            [callback = std::move(callback)](io_events events) mutable {
+                return invoke_callback(callback, events);
+            }});
+    } catch (const std::bad_alloc&) {
+        return std::unexpected(make_error_code(runtime_errc::allocation_failed));
+    }
 }
 
 result<registration> event_loop::schedule_at(clock_type::time_point deadline, task callback) {

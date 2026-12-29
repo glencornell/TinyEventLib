@@ -24,6 +24,7 @@ add_library(tinyevent
     src/v2/linux/unique_fd.cpp
     src/v2/linux/poll_backend.cpp
     src/v2/linux/epoll_backend.cpp
+    src/v2/linux/signal_service.cpp
 )
 add_library(tinyevent::tinyevent ALIAS tinyevent)
 target_compile_features(tinyevent PUBLIC cxx_std_23)
