@@ -74,3 +74,45 @@ capability from portable task and result headers.
 - Internal runtime factories (wake-up, signal and backend descriptors) must use
   atomic close-on-exec/nonblocking creation options as applicable. Adoption
   itself must not reconfigure consumer-owned or borrowed descriptors.
+
+## Registration and cancellation
+
+The public `registration` is a move-only, nodiscard scoped handle. The registry
+owns the callback payload; the handle borrows an immutable-identity control
+block via weak_ptr. A registration ID is a monotonic 64-bit token local to its
+registry and is not reused within that registry lifetime. Zero is invalid; ID
+exhaustion is reported rather than wrapping into old identities.
+
+Explicit cancel of a live registration must execute on the registry's owner
+thread. Cancel is idempotent for cancelled/expired handles, including after
+registry shutdown or destruction. Move transfers the handle; replacing or
+destroying a live handle logically cancels it. A handle destroyed on another
+thread only marks the registration cancelled atomically; it does not mutate
+the registry, call application code, unregister from the kernel, or wait for a
+callback already claimed by the owner. Off-owner abandonment does not guarantee
+prompt physical retirement or provide synchronization for destroying borrowed
+callback targets. Use owner-thread cancellation/retirement and coordinate
+resource teardown. Do not access a handle concurrently with moving/destroying
+that same handle object.
+
+Dispatch claims a live registration atomically before invoking its payload.
+An abandonment racing with a successful claim cannot interrupt an in-flight
+callback; subsequent claims are rejected. Explicit owner-thread cancellation
+immediately prevents another claim, including within the same event batch.
+Callback storage is retained until dispatch returns and the owner reaches a
+safe retirement point. Registration during a callback is permitted when
+capacity is available; newly registered callbacks are not implicitly appended
+to the current ready batch. Nested dispatch and collection during active
+dispatch are rejected.
+
+Registry shutdown invalidates all registrations and rejects new admissions.
+A callback may request shutdown; the registry retains the executing payload
+until it returns. Destruction must follow coordinated owner shutdown and must
+not race active registry operations. Destroying the registry recursively from
+its callback is a fatal contract violation. Generation-equivalent monotonic
+identity protects against stale ready notifications and descriptor reuse.
+Cancelled registrations awaiting retirement occupy capacity until reclaimed.
+
+The registry is an internal foundation, not a public event loop; the next
+runtime ticket integrates it with readiness, timers, backend retirement,
+dispatch budgets, and fail-stop callback-error policy.

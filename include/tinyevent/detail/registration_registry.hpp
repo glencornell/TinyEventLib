@@ -1,0 +1,186 @@
+#pragma once
+
+#include <tinyevent/detail/registration_state.hpp>
+#include <tinyevent/registration.hpp>
+#include <tinyevent/result.hpp>
+
+#include <cstddef>
+#include <exception>
+#include <functional>
+#include <limits>
+#include <map>
+#include <memory>
+#include <new>
+#include <thread>
+#include <type_traits>
+#include <utility>
+
+namespace tinyevent::detail {
+
+// Internal owner-thread registry for runtime payloads (I/O, timers, etc.).
+// IDs are never reused within one registry lifetime. Cancelled records are
+// retained until an explicit safe retirement point; active callback state is
+// retained even if the callback cancels itself or another registration.
+template<typename Payload>
+class registration_registry {
+    static_assert(std::is_nothrow_move_constructible_v<Payload>);
+    static_assert(std::is_nothrow_destructible_v<Payload>);
+
+    struct record {
+        std::shared_ptr<registration_state> state;
+        Payload payload;
+    };
+    using record_map = std::map<registration_id, record>;
+
+public:
+    explicit registration_registry(
+        std::size_t capacity = std::numeric_limits<std::size_t>::max()) noexcept
+        : owner_(std::this_thread::get_id()), capacity_(capacity) {}
+
+    registration_registry(const registration_registry&) = delete;
+    registration_registry& operator=(const registration_registry&) = delete;
+    registration_registry(registration_registry&&) = delete;
+    registration_registry& operator=(registration_registry&&) = delete;
+
+    ~registration_registry() noexcept {
+        // Destruction must not race owner-thread activities or recursively
+        // destroy the registry while an active callback is using it.
+        if (dispatching_) {
+            std::terminate();
+        }
+        stopped_ = true;
+        invalidate_all();
+        // Destroy payloads only after detaching them from the live registry.
+        record_map detached;
+        detached.swap(records_);
+    }
+
+    [[nodiscard]] result<registration> add(Payload payload) {
+        if (!on_owner_thread()) {
+            return std::unexpected(make_error_code(runtime_errc::wrong_thread));
+        }
+        if (stopped_) {
+            return std::unexpected(make_error_code(runtime_errc::stopped));
+        }
+        if (records_.size() >= capacity_ || next_id_ == 0) {
+            return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
+        }
+
+        const registration_id id{next_id_};
+        try {
+            auto state = std::make_shared<registration_state>(owner_);
+            const auto [position, inserted] =
+                records_.try_emplace(id, state, std::move(payload));
+            (void)position;
+            if (!inserted) {
+                std::terminate(); // Monotonic identifier invariant.
+            }
+            ++next_id_; // Unsigned wrap to zero permanently exhausts the IDs.
+            return registration{id, state};
+        } catch (const std::bad_alloc&) {
+            return std::unexpected(make_error_code(runtime_errc::allocation_failed));
+        }
+    }
+
+    // true = dispatched, false = absent or cancelled. The visitor is an
+    // internal adapter; it runs application code through the callback boundary.
+    template<typename Visitor>
+        requires std::is_invocable_r_v<result<void>, Visitor&&, Payload&>
+    [[nodiscard]] result<bool> dispatch(registration_id id, Visitor&& visitor) {
+        if (!on_owner_thread()) {
+            return std::unexpected(make_error_code(runtime_errc::wrong_thread));
+        }
+        if (dispatching_) {
+            return std::unexpected(make_error_code(runtime_errc::reentrant_dispatch));
+        }
+        if (stopped_) {
+            return std::unexpected(make_error_code(runtime_errc::stopped));
+        }
+        const auto position = records_.find(id);
+        if (position == records_.end() || !position->second.state->claim()) {
+            return false;
+        }
+
+        dispatching_ = true;
+        struct dispatch_guard {
+            registration_state& state;
+            bool& dispatching;
+            ~dispatch_guard() noexcept {
+                state.finish();
+                dispatching = false;
+            }
+        } guard{*position->second.state, dispatching_};
+
+        try {
+            auto invoked = std::invoke_r<result<void>>(
+                std::forward<Visitor>(visitor), position->second.payload);
+            if (!invoked) {
+                return std::unexpected(invoked.error());
+            }
+            return true;
+        } catch (const std::bad_alloc&) {
+            return std::unexpected(make_error_code(runtime_errc::allocation_failed));
+        } catch (...) {
+            return std::unexpected(make_error_code(runtime_errc::callback_failed));
+        }
+    }
+
+    // Called after dispatch and backend retirement. Detach nodes before
+    // destroying callback captures; their destructors may cancel other handles.
+    [[nodiscard]] result<std::size_t> collect_retired() {
+        if (!on_owner_thread()) {
+            return std::unexpected(make_error_code(runtime_errc::wrong_thread));
+        }
+        if (dispatching_) {
+            return std::unexpected(make_error_code(runtime_errc::reentrant_dispatch));
+        }
+        record_map retired;
+        for (auto it = records_.begin(); it != records_.end();) {
+            if (!it->second.state->live()) {
+                auto node = records_.extract(it++);
+                retired.insert(std::move(node));
+            } else {
+                ++it;
+            }
+        }
+        return retired.size();
+    }
+
+    // Confines shutdown to the owner. A callback may request shutdown, but
+    // reclaiming its storage must wait until dispatch returns.
+    [[nodiscard]] result<void> shutdown() {
+        if (!on_owner_thread()) {
+            return std::unexpected(make_error_code(runtime_errc::wrong_thread));
+        }
+        stopped_ = true;
+        invalidate_all();
+        if (!dispatching_) {
+            auto retired = collect_retired();
+            if (!retired) {
+                return std::unexpected(retired.error());
+            }
+        }
+        return {};
+    }
+
+private:
+    [[nodiscard]] bool on_owner_thread() const noexcept {
+        return std::this_thread::get_id() == owner_;
+    }
+
+    void invalidate_all() noexcept {
+        for (auto& [id, entry] : records_) {
+            (void)id;
+            entry.state->cancel();
+        }
+    }
+
+    const std::thread::id owner_;
+    const std::size_t capacity_;
+    std::uint64_t next_id_{1};
+    bool dispatching_{false};
+    bool stopped_{false};
+    record_map records_;
+};
+
+} // namespace tinyevent::detail

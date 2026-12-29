@@ -19,6 +19,7 @@ include(cmake/Development.cmake)
 
 add_library(tinyevent
     src/v2/result.cpp
+    src/v2/registration.cpp
     src/v2/linux/unique_fd.cpp
 )
 add_library(tinyevent::tinyevent ALIAS tinyevent)
