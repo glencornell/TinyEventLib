@@ -17,15 +17,15 @@ find_package(Threads REQUIRED)
 include(cmake/CheckCxx23.cmake)
 include(cmake/Development.cmake)
 
-# The foundation is header-only until the first compiled runtime components land.
-add_library(tinyevent INTERFACE)
+add_library(tinyevent src/v2/result.cpp)
 add_library(tinyevent::tinyevent ALIAS tinyevent)
-target_compile_features(tinyevent INTERFACE cxx_std_23)
-target_include_directories(tinyevent INTERFACE
+target_compile_features(tinyevent PUBLIC cxx_std_23)
+target_include_directories(tinyevent PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
-target_link_libraries(tinyevent INTERFACE Threads::Threads)
+target_link_libraries(tinyevent PUBLIC Threads::Threads)
+tinyevent_development_options(tinyevent)
 
 if(TINYEVENT_BUILD_TESTS)
     enable_testing()

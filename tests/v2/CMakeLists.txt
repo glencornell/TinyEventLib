@@ -7,6 +7,7 @@ function(tinyevent_add_test name)
 endfunction()
 
 tinyevent_add_test(tinyevent_baseline baseline.cpp)
+tinyevent_add_test(tinyevent_result_test result_test.cpp)
 
 # Compile each public header alone in a separate translation unit.
 file(GLOB_RECURSE public_headers CONFIGURE_DEPENDS
