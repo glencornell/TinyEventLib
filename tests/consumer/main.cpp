@@ -21,26 +21,26 @@ namespace {
 static_assert(std::same_as<tv::event_loop, tinyevent::event_loop>);
 
 template<typename T>
-T checked(tv::result<T> result) {
+auto checked(tv::result<T> result) -> T {
     if (!result) {
         throw std::system_error(result.error());
     }
     return std::move(*result);
 }
 
-void checked(tv::result<void> result) {
+auto checked(tv::result<void> result) -> void {
     if (!result) {
         throw std::system_error(result.error());
     }
 }
 
-void require(bool condition) {
+auto require(bool condition) -> void {
     if (!condition) {
         throw std::runtime_error("consumer invariant failed");
     }
 }
 
-void exercise(tv::backend_kind backend) {
+auto exercise(tv::backend_kind backend) -> void {
     using namespace std::chrono_literals;
     int fds[2]{};
     require(::pipe2(fds, O_NONBLOCK | O_CLOEXEC) == 0);
@@ -99,7 +99,7 @@ void exercise(tv::backend_kind backend) {
 }
 } // namespace
 
-int main(int argc, char** argv) {
+auto main(int argc, char** argv) -> int {
     try {
         require(argc == 2);
         const std::string_view name{argv[1]};

@@ -7,11 +7,11 @@ namespace {
 
 class runtime_category final : public std::error_category {
 public:
-    [[nodiscard]] const char* name() const noexcept override {
+    [[nodiscard]] auto name() const noexcept -> const char* override {
         return "tinyevent";
     }
 
-    [[nodiscard]] std::string message(int value) const override {
+    [[nodiscard]] auto message(int value) const -> std::string override {
         switch (static_cast<runtime_errc>(value)) {
         case runtime_errc::invalid_argument: return "invalid argument";
         case runtime_errc::invalid_registration: return "invalid registration";
@@ -32,12 +32,12 @@ public:
 
 } // namespace
 
-const std::error_category& runtime_error_category() noexcept {
+auto runtime_error_category() noexcept -> const std::error_category& {
     static const runtime_category category;
     return category;
 }
 
-std::error_code make_error_code(runtime_errc error) noexcept {
+auto make_error_code(runtime_errc error) noexcept -> std::error_code {
     return {static_cast<int>(error), runtime_error_category()};
 }
 

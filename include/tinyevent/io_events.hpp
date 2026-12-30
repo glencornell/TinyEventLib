@@ -18,19 +18,19 @@ enum class io_events : std::uint8_t {
     invalid = 32,
 };
 
-[[nodiscard]] constexpr io_events operator|(io_events left, io_events right) noexcept {
+[[nodiscard]] constexpr auto operator|(io_events left, io_events right) noexcept -> io_events {
     return static_cast<io_events>(std::to_underlying(left) | std::to_underlying(right));
 }
 
-[[nodiscard]] constexpr io_events operator&(io_events left, io_events right) noexcept {
+[[nodiscard]] constexpr auto operator&(io_events left, io_events right) noexcept -> io_events {
     return static_cast<io_events>(std::to_underlying(left) & std::to_underlying(right));
 }
 
-constexpr io_events& operator|=(io_events& left, io_events right) noexcept {
+constexpr auto operator|=(io_events& left, io_events right) noexcept -> io_events& {
     return left = left | right;
 }
 
-[[nodiscard]] constexpr bool any(io_events events) noexcept {
+[[nodiscard]] constexpr auto any(io_events events) noexcept -> bool {
     return events != io_events::none;
 }
 

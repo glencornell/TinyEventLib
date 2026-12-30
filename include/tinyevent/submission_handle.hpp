@@ -16,8 +16,8 @@ namespace detail { class submission_state; }
 class submission_handle {
 public:
     submission_handle() noexcept = default;
-    [[nodiscard]] result<void> post(task work) const;
-    [[nodiscard]] result<void> request_stop() const;
+    [[nodiscard]] auto post(task work) const -> result<void>;
+    [[nodiscard]] auto request_stop() const -> result<void>;
 
 private:
     friend class event_loop;

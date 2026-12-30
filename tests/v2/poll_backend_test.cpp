@@ -13,7 +13,7 @@ namespace {
 using namespace tinyevent;
 using namespace std::chrono_literals;
 
-void check(bool condition, const char* message) {
+auto check(bool condition, const char* message) -> void {
     if (!condition) {
         std::cerr << message << '\n';
         std::exit(EXIT_FAILURE);
@@ -25,7 +25,7 @@ behavior mode = behavior::interrupt_then_ready;
 int calls = 0;
 int observed_timeout = 0;
 
-int injected_poll(pollfd* descriptors, nfds_t count, int timeout) {
+auto injected_poll(pollfd* descriptors, nfds_t count, int timeout) -> int {
     ++calls;
     observed_timeout = timeout;
     if (mode == behavior::error) {
@@ -43,7 +43,7 @@ int injected_poll(pollfd* descriptors, nfds_t count, int timeout) {
 
 } // namespace
 
-int main() {
+auto main() -> int {
     using clock = std::chrono::steady_clock;
     using tinyevent::detail::wait_timeout_ms;
     const auto epoch = clock::time_point{};

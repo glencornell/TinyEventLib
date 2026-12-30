@@ -22,7 +22,7 @@ using clock_type = event_loop::clock_type;
 using time_point = clock_type::time_point;
 using samples = std::vector<std::int64_t>;
 
-void check(bool condition, const char* message) {
+auto check(bool condition, const char* message) -> void {
     if (!condition) {
         std::cerr << message << '\n';
         std::exit(EXIT_FAILURE);
@@ -30,7 +30,7 @@ void check(bool condition, const char* message) {
 }
 
 template<typename T>
-T take(result<T> value) {
+auto take(result<T> value) -> T {
     if (!value) {
         std::cerr << value.error() << '\n';
         std::exit(EXIT_FAILURE);
@@ -38,18 +38,18 @@ T take(result<T> value) {
     return std::move(*value);
 }
 
-void require(result<void> outcome) {
+auto require(result<void> outcome) -> void {
     if (!outcome) {
         std::cerr << outcome.error() << '\n';
         std::exit(EXIT_FAILURE);
     }
 }
 
-std::int64_t ns(clock_type::duration elapsed) {
+auto ns(clock_type::duration elapsed) -> std::int64_t {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
 }
 
-void report(std::string_view workload, samples values, std::size_t allocations) {
+auto report(std::string_view workload, samples values, std::size_t allocations) -> void {
     std::sort(values.begin(), values.end());
     const auto percentile = [&](std::size_t percent) {
         return values[(values.size() - 1) * percent / 100];
@@ -59,7 +59,7 @@ void report(std::string_view workload, samples values, std::size_t allocations) 
               << allocations << '\n';
 }
 
-void descriptor_dispatch(loop_config cfg) {
+auto descriptor_dispatch(loop_config cfg) -> void {
     constexpr std::size_t watches = 64;
     constexpr std::size_t iterations = 10000;
     auto loop = take(event_loop::create(cfg));
@@ -93,7 +93,7 @@ void descriptor_dispatch(loop_config cfg) {
     report("descriptor_dispatch", std::move(latency), allocations);
 }
 
-void timer_jitter(loop_config cfg) {
+auto timer_jitter(loop_config cfg) -> void {
     constexpr std::size_t count = 200;
     constexpr auto interval = 2ms;
     auto loop = take(event_loop::create(cfg));
@@ -113,7 +113,7 @@ void timer_jitter(loop_config cfg) {
     report("timer_jitter", std::move(jitter), test::allocation_count() - before);
 }
 
-void task_throughput(loop_config cfg) {
+auto task_throughput(loop_config cfg) -> void {
     constexpr std::size_t batch = 64;
     constexpr std::size_t turns = 3000;
     auto loop = take(event_loop::create(cfg));
@@ -135,7 +135,7 @@ void task_throughput(loop_config cfg) {
               << ",allocation_requests," << allocations << '\n';
 }
 
-void producer_wake(loop_config cfg, bool prebuilt) {
+auto producer_wake(loop_config cfg, bool prebuilt) -> void {
     constexpr std::size_t iterations = 1000;
     samples latency(iterations);
     std::binary_semaphore finished{0};
@@ -171,7 +171,7 @@ void producer_wake(loop_config cfg, bool prebuilt) {
     report(prebuilt ? "producer_wake_prebuilt" : "producer_wake", std::move(latency),
            test::allocation_count() - before);
 }
-void suite(loop_config cfg, std::string_view profile) {
+auto suite(loop_config cfg, std::string_view profile) -> void {
     std::cout << "\nbackend," << (cfg.backend == backend_kind::poll ? "poll" : "epoll")
               << ",profile," << profile
               << "\nworkload,samples,p50_ns,p95_ns,p99_ns,max_ns,allocation_requests\n";
@@ -183,7 +183,7 @@ void suite(loop_config cfg, std::string_view profile) {
 }
 } // namespace
 
-int main() {
+auto main() -> int {
     static_assert(tinyevent::test::allocation_probe_enabled);
     for (const auto backend : {backend_kind::poll, backend_kind::epoll}) {
 #ifdef TINYEVENT_BASELINE

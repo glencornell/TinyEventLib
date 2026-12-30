@@ -15,7 +15,7 @@
 
 namespace {
 
-void check(bool condition, const char* message) {
+auto check(bool condition, const char* message) -> void {
     if (!condition) {
         std::cerr << message << '\n';
         std::exit(EXIT_FAILURE);
@@ -24,7 +24,7 @@ void check(bool condition, const char* message) {
 
 } // namespace
 
-int main() {
+auto main() -> int {
     using tinyevent::runtime_errc;
     static_assert(std::is_error_code_enum_v<runtime_errc>);
     static_assert(!std::is_copy_constructible_v<tinyevent::task>);

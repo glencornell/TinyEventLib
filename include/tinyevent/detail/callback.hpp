@@ -12,9 +12,9 @@ namespace tinyevent::detail {
 // Internal callback boundary. Never invoke an empty wrapper and never permit
 // a user callback exception to unwind through registry or dispatch state.
 template<typename... Args>
-[[nodiscard]] result<void> invoke_callback(
+[[nodiscard]] auto invoke_callback(
     std::move_only_function<void(Args...)>& callback,
-    std::type_identity_t<Args>... args)
+    std::type_identity_t<Args>... args) -> result<void>
 {
     if (!callback) {
         return std::unexpected(make_error_code(runtime_errc::invalid_argument));

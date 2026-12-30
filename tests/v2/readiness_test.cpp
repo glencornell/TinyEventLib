@@ -13,33 +13,33 @@ namespace {
 
 using namespace tinyevent;
 
-void check(bool condition, const char* message) {
+auto check(bool condition, const char* message) -> void {
     if (!condition) {
         std::cerr << message << '\n';
         std::exit(EXIT_FAILURE);
     }
 }
 
-unique_fd adopt(int fd) {
+auto adopt(int fd) -> unique_fd {
     auto owned = unique_fd::adopt(fd);
     check(owned.has_value(), "adopt test descriptor");
     return std::move(*owned);
 }
 
-std::pair<unique_fd, unique_fd> make_pipe() {
+auto make_pipe() -> std::pair<unique_fd, unique_fd> {
     int fds[2]{};
     check(::pipe2(fds, O_NONBLOCK | O_CLOEXEC) == 0, "pipe2");
     return {adopt(fds[0]), adopt(fds[1])};
 }
 
-std::pair<unique_fd, unique_fd> make_socket_pair() {
+auto make_socket_pair() -> std::pair<unique_fd, unique_fd> {
     int fds[2]{};
     check(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, fds) == 0,
           "socketpair");
     return {adopt(fds[0]), adopt(fds[1])};
 }
 
-std::pair<unique_fd, unique_fd> make_tcp_pair() {
+auto make_tcp_pair() -> std::pair<unique_fd, unique_fd> {
     auto listener = adopt(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
     sockaddr_in address{};
     address.sin_family = AF_INET;
@@ -58,13 +58,13 @@ std::pair<unique_fd, unique_fd> make_tcp_pair() {
     return {std::move(receiver), std::move(sender)};
 }
 
-std::unique_ptr<event_loop> make_loop(loop_config config = {}) {
+auto make_loop(loop_config config = {}) -> std::unique_ptr<event_loop> {
     auto created = event_loop::create(config);
     check(created.has_value(), "create loop");
     return std::move(*created);
 }
 
-void conformance(backend_kind kind) {
+auto conformance(backend_kind kind) -> void {
     auto [reader, writer] = make_pipe();
     const int before_flags = ::fcntl(reader.native_handle(), F_GETFL);
     const int before_fdflags = ::fcntl(reader.native_handle(), F_GETFD);
@@ -177,7 +177,7 @@ void conformance(backend_kind kind) {
     check(urgent_loop->stop().has_value(), "stop priority loop");
 }
 
-void poll_specific() {
+auto poll_specific() -> void {
     auto [reader, writer] = make_pipe();
     auto loop = make_loop({.registration_capacity = 1});
     const auto doomed = reader.borrow();
@@ -198,7 +198,7 @@ void poll_specific() {
     check(victim->cancel().has_value() && loop->stop().has_value(), "retire invalid watch");
 }
 
-void epoll_specific() {
+auto epoll_specific() -> void {
     auto regular = adopt(::open("/dev/null", O_RDONLY | O_CLOEXEC));
     auto loop = make_loop({.registration_capacity = 1, .backend = backend_kind::epoll});
     auto unsupported = loop->watch(regular.borrow(), io_events::readable, [](io_events) {});
@@ -214,7 +214,7 @@ void epoll_specific() {
 
 } // namespace
 
-int main() {
+auto main() -> int {
     conformance(backend_kind::poll);
     conformance(backend_kind::epoll);
     poll_specific();

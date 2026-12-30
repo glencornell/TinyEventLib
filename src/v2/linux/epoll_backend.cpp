@@ -11,7 +11,7 @@
 namespace tinyevent::detail {
 namespace {
 
-[[nodiscard]] std::uint32_t native_interest(io_events events) noexcept {
+[[nodiscard]] auto native_interest(io_events events) noexcept -> std::uint32_t {
     std::uint32_t bits = 0;
     if (any(events & io_events::readable)) { bits |= EPOLLIN; }
     if (any(events & io_events::writable)) { bits |= EPOLLOUT; }
@@ -19,7 +19,7 @@ namespace {
     return bits;
 }
 
-[[nodiscard]] io_events typed_events(std::uint32_t bits) noexcept {
+[[nodiscard]] auto typed_events(std::uint32_t bits) noexcept -> io_events {
     auto result = io_events::none;
     if ((bits & EPOLLIN) != 0) { result |= io_events::readable; }
     if ((bits & EPOLLOUT) != 0) { result |= io_events::writable; }
@@ -33,7 +33,7 @@ struct descriptor_group {
     int fd;
     std::map<registration_id, io_events> subscriptions;
 
-    [[nodiscard]] io_events mask() const noexcept {
+    [[nodiscard]] auto mask() const noexcept -> io_events {
         auto aggregate = io_events::none;
         for (const auto& [id, interest] : subscriptions) {
             (void)id;
@@ -49,7 +49,7 @@ public:
     epoll_backend(unique_fd fd, epoll_wait_function wait_call) noexcept
         : epoll_(std::move(fd)), wait_call_(wait_call) {}
 
-    result<void> add(registration_id id, borrowed_fd fd, io_events interest) override {
+    auto add(registration_id id, borrowed_fd fd, io_events interest) -> result<void> override {
         if (!epoll_) {
             return std::unexpected(make_error_code(runtime_errc::stopped));
         }
@@ -96,7 +96,7 @@ public:
         }
     }
 
-    result<void> update(registration_id id, io_events interest) override {
+    auto update(registration_id id, io_events interest) -> result<void> override {
         if (!epoll_) {
             return std::unexpected(make_error_code(runtime_errc::stopped));
         }
@@ -116,7 +116,7 @@ public:
         return changed;
     }
 
-    result<void> prepare(std::size_t capacity) override {
+    auto prepare(std::size_t capacity) -> result<void> override {
         if (capacity >= native_.max_size() ||
             capacity >= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
             return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
@@ -130,7 +130,7 @@ public:
         }
     }
 
-    result<void> wait_into(wait_deadline deadline, ready_batch& ready) override {
+    auto wait_into(wait_deadline deadline, ready_batch& ready) -> result<void> override {
         if (!epoll_) {
             return std::unexpected(make_error_code(runtime_errc::stopped));
         }
@@ -194,7 +194,7 @@ public:
         }
     }
 
-    result<void> retire(registration_id id) override {
+    auto retire(registration_id id) -> result<void> override {
         const auto group = find_id(id);
         if (group == groups_.end()) {
             return {};
@@ -214,7 +214,7 @@ public:
         return changed;
     }
 
-    result<void> attach_wake(borrowed_fd fd) override {
+    auto attach_wake(borrowed_fd fd) -> result<void> override {
         if (!epoll_ || wake_ || !fd) {
             return std::unexpected(make_error_code(runtime_errc::invalid_argument));
         }
@@ -235,20 +235,20 @@ public:
         return installed;
     }
 
-    void shutdown() noexcept override {
+    auto shutdown() noexcept -> void override {
         (void)epoll_.reset();
         groups_.clear();
         wake_ = {};
     }
 
 private:
-    [[nodiscard]] group_map::iterator find_id(registration_id id) {
+    [[nodiscard]] auto find_id(registration_id id) -> group_map::iterator {
         return std::find_if(groups_.begin(), groups_.end(),
             [id](const auto& entry) { return entry.second.subscriptions.contains(id); });
     }
 
-    [[nodiscard]] result<void> configure(int operation, std::uint64_t token,
-                                         const descriptor_group& group) noexcept {
+    [[nodiscard]] auto configure(int operation, std::uint64_t token,
+                                 const descriptor_group& group) noexcept -> result<void> {
         epoll_event event{};
         event.events = native_interest(group.mask());
         event.data.u64 = token;
@@ -273,7 +273,7 @@ private:
 
 } // namespace
 
-result<std::unique_ptr<wait_backend>> make_epoll_backend(epoll_wait_function wait_call) {
+auto make_epoll_backend(epoll_wait_function wait_call) -> result<std::unique_ptr<wait_backend>> {
     if (!wait_call) {
         return std::unexpected(make_error_code(runtime_errc::invalid_argument));
     }

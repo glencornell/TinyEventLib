@@ -46,35 +46,37 @@ struct event_loop_access;
 class event_loop final {
 public:
     using clock_type = std::chrono::steady_clock;
-    [[nodiscard]] static result<std::unique_ptr<event_loop>> create(
-        loop_config config = {});
+    [[nodiscard]] static auto create(
+        loop_config config = {}) -> result<std::unique_ptr<event_loop>>;
     ~event_loop() noexcept;
 
     event_loop(const event_loop&) = delete;
-    event_loop& operator=(const event_loop&) = delete;
+    auto operator=(const event_loop&) -> event_loop& = delete;
     event_loop(event_loop&&) = delete;
-    event_loop& operator=(event_loop&&) = delete;
+    auto operator=(event_loop&&) -> event_loop& = delete;
 
-    [[nodiscard]] result<loop_state> state() const noexcept;
-    [[nodiscard]] result<void> post(task work);
+    [[nodiscard]] auto state() const noexcept -> result<loop_state>;
+    [[nodiscard]] auto post(task work) -> result<void>;
     // Copy this producer capability before handing work to another thread.
-    [[nodiscard]] submission_handle sender() const noexcept;
+    [[nodiscard]] auto sender() const noexcept -> submission_handle;
     // Borrowed descriptor; retain the returned registration and cancel it
     // via unwatch before closing or replacing the descriptor on the owner thread.
-    [[nodiscard]] result<registration> watch(
-        borrowed_fd fd, io_events interest, io_callback callback);
+    [[nodiscard]] auto watch(
+        borrowed_fd fd, io_events interest, io_callback callback) -> result<registration>;
     // Synchronously remove the kernel interest and cancel the subscription.
     // Call before closing/replacing a borrowed descriptor (all its watches).
-    [[nodiscard]] result<void> unwatch(registration& handle);
+    [[nodiscard]] auto unwatch(registration& handle) -> result<void>;
     // Retains identity; discards pending reports for this watch on success.
-    [[nodiscard]] result<void> update_watch(
-        const registration& handle, io_events interest);
+    [[nodiscard]] auto update_watch(
+        const registration& handle, io_events interest) -> result<void>;
     // A deadline in the past is eligible in the next timer dispatch phase.
-    [[nodiscard]] result<registration> schedule_at(clock_type::time_point deadline, task callback);
+    [[nodiscard]] auto schedule_at(clock_type::time_point deadline, task callback)
+        -> result<registration>;
 
     template<typename Duration>
-    [[nodiscard]] result<registration> schedule_at(
-        std::chrono::time_point<clock_type, Duration> deadline, task callback) {
+    [[nodiscard]] auto schedule_at(
+        std::chrono::time_point<clock_type, Duration> deadline, task callback)
+        -> result<registration> {
         auto converted = detail::checked_timer_duration(deadline.time_since_epoch());
         if (!converted) {
             return std::unexpected(converted.error());
@@ -85,8 +87,8 @@ public:
     // Nonpositive one-shot delays are immediately eligible. Positive
     // sub-tick delays round up; invalid/out-of-range conversions fail.
     template<typename Rep, typename Period>
-    [[nodiscard]] result<registration> schedule_after(
-        std::chrono::duration<Rep, Period> delay, task callback) {
+    [[nodiscard]] auto schedule_after(
+        std::chrono::duration<Rep, Period> delay, task callback) -> result<registration> {
         auto converted = detail::checked_timer_duration(delay);
         if (!converted) {
             return std::unexpected(converted.error());
@@ -96,8 +98,8 @@ public:
 
     // Phase-preserving periodic schedule, first expiry one interval from now.
     template<typename Rep, typename Period>
-    [[nodiscard]] result<registration> schedule_every(
-        std::chrono::duration<Rep, Period> interval, task callback) {
+    [[nodiscard]] auto schedule_every(
+        std::chrono::duration<Rep, Period> interval, task callback) -> result<registration> {
         auto converted = detail::checked_timer_duration(interval);
         if (!converted) {
             return std::unexpected(converted.error());
@@ -105,23 +107,23 @@ public:
         return schedule_relative(*converted, true, std::move(callback));
     }
 
-    [[nodiscard]] result<void> run();
-    [[nodiscard]] result<void> run_once();
-    [[nodiscard]] result<void> stop();
+    [[nodiscard]] auto run() -> result<void>;
+    [[nodiscard]] auto run_once() -> result<void>;
+    [[nodiscard]] auto stop() -> result<void>;
 
 private:
     friend struct detail::event_loop_access;
     struct impl;
     explicit event_loop(std::unique_ptr<impl> data) noexcept;
-    [[nodiscard]] static result<std::unique_ptr<event_loop>> create_with_backend(
+    [[nodiscard]] static auto create_with_backend(
         loop_config config, std::unique_ptr<detail::wait_backend> backend,
-        detail::clock_source clock);
-    [[nodiscard]] result<registration> schedule_relative(
-        clock_type::duration delay, bool periodic, task callback);
-    [[nodiscard]] result<registration> schedule_timer(
+        detail::clock_source clock) -> result<std::unique_ptr<event_loop>>;
+    [[nodiscard]] auto schedule_relative(
+        clock_type::duration delay, bool periodic, task callback) -> result<registration>;
+    [[nodiscard]] auto schedule_timer(
         clock_type::time_point deadline, std::optional<clock_type::duration> period,
-        task callback);
-    [[nodiscard]] result<void> execute(bool single_turn);
+        task callback) -> result<registration>;
+    [[nodiscard]] auto execute(bool single_turn) -> result<void>;
 
     std::unique_ptr<impl> data_;
 };

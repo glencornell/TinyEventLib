@@ -98,6 +98,9 @@ does not demonstrate actual ALSA/RTP performance.
 
 ## Verification and release
 
+See the [V2 coding standard](docs/coding-standard.md) for function syntax,
+API conventions and the opt-in Clang-Tidy style check.
+
 - [Reliability acceptance](docs/reliability.md)
 - [Performance evidence and limitations](docs/performance.md)
 - [Integration and downstream migration](docs/audio-io-integration.md)

@@ -33,7 +33,7 @@ static_assert(std::is_nothrow_copy_constructible_v<tv::submission_handle>);
 static_assert(!std::is_copy_constructible_v<tv::task>);
 static_assert(std::is_nothrow_move_constructible_v<tv::task>);
 
-int main() {
+auto main() -> int {
     std::expected<int, std::error_code> initial{41};
     auto value = initial.transform([](int n) { return n + 1; });
     std::move_only_function<int()> callback{[p = std::make_unique<int>(42)] { return *p; }};

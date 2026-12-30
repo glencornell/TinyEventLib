@@ -17,7 +17,7 @@ registration::~registration() noexcept {
 registration::registration(registration&& other) noexcept
     : id_(std::exchange(other.id_, {})), state_(std::move(other.state_)) {}
 
-registration& registration::operator=(registration&& other) noexcept {
+auto registration::operator=(registration&& other) noexcept -> registration& {
     if (this != &other) {
         abandon();
         id_ = std::exchange(other.id_, {});
@@ -26,14 +26,14 @@ registration& registration::operator=(registration&& other) noexcept {
     return *this;
 }
 
-bool registration::active() const noexcept {
+auto registration::active() const noexcept -> bool {
     if (const auto state = state_.lock()) {
         return state->live();
     }
     return false;
 }
 
-result<void> registration::cancel() noexcept {
+auto registration::cancel() noexcept -> result<void> {
     const auto state = state_.lock();
     if (!state || !state->live()) {
         return {};
@@ -45,7 +45,7 @@ result<void> registration::cancel() noexcept {
     return {};
 }
 
-void registration::abandon() noexcept {
+auto registration::abandon() noexcept -> void {
     if (const auto state = state_.lock()) {
         // May happen on another thread; only the atomic logical cancellation
         // marker changes. Physical retirement stays on the owner thread.

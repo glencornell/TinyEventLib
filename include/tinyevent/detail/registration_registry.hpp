@@ -38,9 +38,9 @@ public:
         : owner_(std::this_thread::get_id()), capacity_(capacity) {}
 
     registration_registry(const registration_registry&) = delete;
-    registration_registry& operator=(const registration_registry&) = delete;
+    auto operator=(const registration_registry&) -> registration_registry& = delete;
     registration_registry(registration_registry&&) = delete;
-    registration_registry& operator=(registration_registry&&) = delete;
+    auto operator=(registration_registry&&) -> registration_registry& = delete;
 
     ~registration_registry() noexcept {
         // Destruction must not race owner-thread activities or recursively
@@ -55,7 +55,7 @@ public:
         detached.swap(records_);
     }
 
-    [[nodiscard]] result<registration> add(Payload payload) {
+    [[nodiscard]] auto add(Payload payload) -> result<registration> {
         if (!on_owner_thread()) {
             return std::unexpected(make_error_code(runtime_errc::wrong_thread));
         }
@@ -86,7 +86,7 @@ public:
     // internal adapter; it runs application code through the callback boundary.
     template<typename Visitor>
         requires std::is_invocable_r_v<result<void>, Visitor&&, Payload&>
-    [[nodiscard]] result<bool> dispatch(registration_id id, Visitor&& visitor) {
+    [[nodiscard]] auto dispatch(registration_id id, Visitor&& visitor) -> result<bool> {
         if (!on_owner_thread()) {
             return std::unexpected(make_error_code(runtime_errc::wrong_thread));
         }
@@ -126,12 +126,12 @@ public:
     }
 
     // Internal owner-thread-only queries and cancellation by stable identity.
-    [[nodiscard]] bool live(registration_id id) const noexcept {
+    [[nodiscard]] auto live(registration_id id) const noexcept -> bool {
         const auto it = records_.find(id);
         return it != records_.end() && it->second.state->live();
     }
 
-    void cancel(registration_id id) noexcept {
+    auto cancel(registration_id id) noexcept -> void {
         const auto it = records_.find(id);
         if (it != records_.end()) {
             it->second.state->cancel();
@@ -140,7 +140,7 @@ public:
 
     // IDs are local to a registry. Validate the control block, not just the
     // numeric ID, before applying a public handle to this registry.
-    [[nodiscard]] bool owns(const registration& handle) const noexcept {
+    [[nodiscard]] auto owns(const registration& handle) const noexcept -> bool {
         const auto state = handle.state_.lock();
         if (!state) {
             return false;
@@ -149,13 +149,13 @@ public:
         return it != records_.end() && it->second.state == state;
     }
 
-    [[nodiscard]] bool owns_live(const registration& handle) const noexcept {
+    [[nodiscard]] auto owns_live(const registration& handle) const noexcept -> bool {
         return owns(handle) && live(handle.id());
     }
 
     // Roll back a just-created record which was never published to a caller
     // or installed in a backend. This can run during another callback.
-    void rollback_unpublished(registration_id id) noexcept {
+    auto rollback_unpublished(registration_id id) noexcept -> void {
         const auto it = records_.find(id);
         if (it != records_.end()) {
             it->second.state->cancel();
@@ -166,12 +166,12 @@ public:
 
     // Called after dispatch and backend retirement. Detach nodes before
     // destroying callback captures; their destructors may cancel other handles.
-    [[nodiscard]] result<std::size_t> collect_retired() {
+    [[nodiscard]] auto collect_retired() -> result<std::size_t> {
         return collect_retired([](registration_id) -> result<void> { return {}; });
     }
 
     template<typename Retire>
-    [[nodiscard]] result<std::size_t> collect_retired(Retire&& retire) {
+    [[nodiscard]] auto collect_retired(Retire&& retire) -> result<std::size_t> {
         if (!on_owner_thread()) {
             return std::unexpected(make_error_code(runtime_errc::wrong_thread));
         }
@@ -196,7 +196,7 @@ public:
 
     // Confines shutdown to the owner. A callback may request shutdown, but
     // reclaiming its storage must wait until dispatch returns.
-    [[nodiscard]] result<void> shutdown() {
+    [[nodiscard]] auto shutdown() -> result<void> {
         if (!on_owner_thread()) {
             return std::unexpected(make_error_code(runtime_errc::wrong_thread));
         }
@@ -212,11 +212,11 @@ public:
     }
 
 private:
-    [[nodiscard]] bool on_owner_thread() const noexcept {
+    [[nodiscard]] auto on_owner_thread() const noexcept -> bool {
         return std::this_thread::get_id() == owner_;
     }
 
-    void invalidate_all() noexcept {
+    auto invalidate_all() noexcept -> void {
         for (auto& [id, entry] : records_) {
             (void)id;
             entry.state->cancel();

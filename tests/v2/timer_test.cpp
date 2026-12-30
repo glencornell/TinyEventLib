@@ -18,7 +18,7 @@ using clock_type = event_loop::clock_type;
 using duration = clock_type::duration;
 using time_point = clock_type::time_point;
 
-void check(bool condition, const char* message) {
+auto check(bool condition, const char* message) -> void {
     if (!condition) {
         std::cerr << message << '\n';
         std::exit(EXIT_FAILURE);
@@ -32,13 +32,14 @@ struct test_clock {
 struct timer_backend final : detail::wait_backend {
     explicit timer_backend(test_clock& clock) : clock_(clock) {}
 
-    result<void> add(registration_id, borrowed_fd, io_events) override { return {}; }
-    result<void> update(registration_id, io_events) override { return {}; }
-    result<void> retire(registration_id) override { return {}; }
-    result<void> attach_wake(borrowed_fd) override { return {}; }
-    void shutdown() noexcept override { closed = true; }
+    auto add(registration_id, borrowed_fd, io_events) -> result<void> override { return {}; }
+    auto update(registration_id, io_events) -> result<void> override { return {}; }
+    auto retire(registration_id) -> result<void> override { return {}; }
+    auto attach_wake(borrowed_fd) -> result<void> override { return {}; }
+    auto shutdown() noexcept -> void override { closed = true; }
 
-    result<void> wait_into(detail::wait_deadline deadline, detail::ready_batch& batch) override {
+    auto wait_into(detail::wait_deadline deadline, detail::ready_batch& batch)
+        -> result<void> override {
         waits.push_back(deadline);
         // Deterministic virtual blocking wait: advance to the requested
         // deadline without wall-clock sleeps or changing the real clock.
@@ -72,7 +73,7 @@ struct fixture {
     std::unique_ptr<event_loop> loop;
 };
 
-void ordering_and_cancellation() {
+auto ordering_and_cancellation() -> void {
     fixture f;
     std::vector<int> order;
     auto past = f.loop->schedule_at(time_point{} - 1ms, [&] { order.push_back(1); });
@@ -98,7 +99,7 @@ void ordering_and_cancellation() {
     check(!future->active() && !stop->active(), "stopped timers invalidated");
 }
 
-void periodic_phase_and_restart() {
+auto periodic_phase_and_restart() -> void {
     fixture f;
     std::vector<time_point> fired;
     auto repeating = f.loop->schedule_every(10ms, [&] {
@@ -145,7 +146,7 @@ void periodic_phase_and_restart() {
           "cancel replacement");
 }
 
-void budgets_and_reconfiguration() {
+auto budgets_and_reconfiguration() -> void {
     fixture f({.registration_capacity = 2, .timers_per_turn = 1});
     int called = 0;
     auto recurring = f.loop->schedule_every(1ms, [&] { ++called; });
@@ -166,7 +167,7 @@ void budgets_and_reconfiguration() {
     check(f.loop->stop().has_value() && !recurring->active(), "stop invalidates timer");
 }
 
-void validation_and_overflow() {
+auto validation_and_overflow() -> void {
     fixture f;
     auto empty = f.loop->schedule_after(1ms, {});
     auto zero = f.loop->schedule_every(0ms, [] {});
@@ -216,7 +217,7 @@ void validation_and_overflow() {
     check(across == time_point::max() - duration{1}, "full signed clock range safe");
 }
 
-void real_poll_wait() {
+auto real_poll_wait() -> void {
     auto created = event_loop::create();
     check(created.has_value(), "real clock/poll loop");
     const auto deadline = clock_type::now() + 1ms;
@@ -232,7 +233,7 @@ void real_poll_wait() {
 
 } // namespace
 
-int main() {
+auto main() -> int {
     ordering_and_cancellation();
     periodic_phase_and_restart();
     budgets_and_reconfiguration();

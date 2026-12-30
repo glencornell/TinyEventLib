@@ -16,7 +16,7 @@ unique_fd::~unique_fd() noexcept {
 unique_fd::unique_fd(unique_fd&& other) noexcept
     : fd_(other.release()) {}
 
-unique_fd& unique_fd::operator=(unique_fd&& other) noexcept {
+auto unique_fd::operator=(unique_fd&& other) noexcept -> unique_fd& {
     if (this != &other) {
         (void)reset();
         fd_ = other.release();
@@ -24,7 +24,7 @@ unique_fd& unique_fd::operator=(unique_fd&& other) noexcept {
     return *this;
 }
 
-result<unique_fd> unique_fd::adopt(int fd) noexcept {
+auto unique_fd::adopt(int fd) noexcept -> result<unique_fd> {
     if (fd < 0) {
         return std::unexpected(make_error_code(runtime_errc::invalid_argument));
     }
@@ -41,11 +41,11 @@ result<unique_fd> unique_fd::adopt(int fd) noexcept {
     return unique_fd(fd);
 }
 
-int unique_fd::release() noexcept {
+auto unique_fd::release() noexcept -> int {
     return std::exchange(fd_, -1);
 }
 
-result<void> unique_fd::reset() noexcept {
+auto unique_fd::reset() noexcept -> result<void> {
     const int fd = release();
     if (fd < 0) {
         return {};

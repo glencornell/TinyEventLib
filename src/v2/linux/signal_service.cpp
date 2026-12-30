@@ -23,7 +23,7 @@ std::atomic<bool> coordinator_active{false};
 
 // Explicit application-control subset; no synchronous fault, uncatchable,
 // real-time, job-control, or library-internal signals.
-[[nodiscard]] bool supported_signal(int signal) noexcept {
+[[nodiscard]] auto supported_signal(int signal) noexcept -> bool {
     switch (signal) {
     case SIGINT: case SIGTERM: case SIGHUP: case SIGQUIT: case SIGUSR1: case SIGUSR2:
         return true;
@@ -53,7 +53,7 @@ struct signal_service::impl {
     std::multimap<int, registration_id> index;
     std::vector<registration_id> snapshot;
 
-    [[nodiscard]] result<void> collect() {
+    [[nodiscard]] auto collect() -> result<void> {
         for (auto it = index.begin(); it != index.end();) {
             if (!subscriptions.live(it->second)) {
                 it = index.erase(it);
@@ -68,7 +68,7 @@ struct signal_service::impl {
         return {};
     }
 
-    [[nodiscard]] result<void> drain(io_events events) {
+    [[nodiscard]] auto drain(io_events events) -> result<void> {
         if (any(events & (io_events::error | io_events::hangup | io_events::invalid))) {
             return std::unexpected(std::make_error_code(std::errc::io_error));
         }
@@ -148,8 +148,9 @@ signal_service::~signal_service() noexcept {
     }
 }
 
-result<std::unique_ptr<signal_service>> signal_service::create(
-    event_loop& loop, std::span<const int> managed, signal_config config) {
+auto signal_service::create(
+    event_loop& loop, std::span<const int> managed, signal_config config)
+    -> result<std::unique_ptr<signal_service>> {
     auto state = loop.state();
     if (!state) {
         return std::unexpected(state.error());
@@ -217,7 +218,7 @@ result<std::unique_ptr<signal_service>> signal_service::create(
     }
 }
 
-result<registration> signal_service::subscribe(int signal, signal_callback callback) {
+auto signal_service::subscribe(int signal, signal_callback callback) -> result<registration> {
     auto& data = *data_;
     if (data.owner != std::this_thread::get_id()) {
         return std::unexpected(make_error_code(runtime_errc::wrong_thread));
@@ -249,7 +250,7 @@ result<registration> signal_service::subscribe(int signal, signal_callback callb
     return subscribed;
 }
 
-result<void> signal_service::close() {
+auto signal_service::close() -> result<void> {
     auto& data = *data_;
     if (data.owner != std::this_thread::get_id()) {
         return std::unexpected(make_error_code(runtime_errc::wrong_thread));

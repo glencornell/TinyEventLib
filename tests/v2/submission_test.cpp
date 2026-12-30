@@ -19,14 +19,14 @@
 namespace {
 using namespace tinyevent;
 
-void check(bool condition, const char* message) {
+auto check(bool condition, const char* message) -> void {
     if (!condition) {
         std::cerr << message << '\n';
         std::exit(EXIT_FAILURE);
     }
 }
 
-std::unique_ptr<event_loop> make_loop(loop_config config) {
+auto make_loop(loop_config config) -> std::unique_ptr<event_loop> {
     auto loop = event_loop::create(config);
     check(loop.has_value(), "create loop");
     return std::move(*loop);
@@ -38,29 +38,30 @@ class gated_backend final : public detail::wait_backend {
 public:
     gated_backend(std::unique_ptr<detail::wait_backend> backend, std::latch& gate)
         : backend_(std::move(backend)), gate_(gate) {}
-    result<void> add(registration_id id, borrowed_fd fd, io_events interest) override {
+    auto add(registration_id id, borrowed_fd fd, io_events interest) -> result<void> override {
         return backend_->add(id, fd, interest);
     }
-    result<void> update(registration_id id, io_events interest) override {
+    auto update(registration_id id, io_events interest) -> result<void> override {
         return backend_->update(id, interest);
     }
-    result<void> retire(registration_id id) override { return backend_->retire(id); }
-    result<void> attach_wake(borrowed_fd fd) override { return backend_->attach_wake(fd); }
-    result<void> wait_into(detail::wait_deadline deadline, detail::ready_batch& batch) override {
+    auto retire(registration_id id) -> result<void> override { return backend_->retire(id); }
+    auto attach_wake(borrowed_fd fd) -> result<void> override { return backend_->attach_wake(fd); }
+    auto wait_into(detail::wait_deadline deadline, detail::ready_batch& batch)
+        -> result<void> override {
         if (!deadline && !opened_) {
             opened_ = true;
             gate_.count_down();
         }
         return backend_->wait_into(deadline, batch);
     }
-    void shutdown() noexcept override { backend_->shutdown(); }
+    auto shutdown() noexcept -> void override { backend_->shutdown(); }
 private:
     std::unique_ptr<detail::wait_backend> backend_;
     std::latch& gate_;
     bool opened_{false};
 };
 
-std::unique_ptr<event_loop> gated_loop(backend_kind kind, std::latch& gate) {
+auto gated_loop(backend_kind kind, std::latch& gate) -> std::unique_ptr<event_loop> {
     auto backend = kind == backend_kind::poll ? detail::make_poll_backend() :
                                                  detail::make_epoll_backend();
     check(backend.has_value(), "create kernel backend");
@@ -70,7 +71,7 @@ std::unique_ptr<event_loop> gated_loop(backend_kind kind, std::latch& gate) {
     return std::move(*loop);
 }
 
-void wake_post_and_stop(backend_kind kind) {
+auto wake_post_and_stop(backend_kind kind) -> void {
     {
         std::latch idle{1};
         auto loop = gated_loop(kind, idle);
@@ -110,7 +111,7 @@ void wake_post_and_stop(backend_kind kind) {
     }
 }
 
-void concurrent_producers(backend_kind kind) {
+auto concurrent_producers(backend_kind kind) -> void {
     constexpr int producer_count = 4;
     constexpr int per_producer = 200;
     auto loop = make_loop({.task_capacity = 8, .tasks_per_turn = 3, .backend = kind});
@@ -160,7 +161,7 @@ struct destructor_probe {
     }
 };
 
-void shutdown_policy(backend_kind kind) {
+auto shutdown_policy(backend_kind kind) -> void {
     auto loop = make_loop({.task_capacity = 1, .backend = kind});
     auto sender = loop->sender();
     int captures_destroyed = 0;
@@ -181,7 +182,7 @@ void shutdown_policy(backend_kind kind) {
     check(!stopped && stopped.error() == runtime_errc::stopped, "closed sender");
 }
 
-void stop_during_callback(backend_kind kind) {
+auto stop_during_callback(backend_kind kind) -> void {
     auto loop = make_loop({.backend = kind});
     auto sender = loop->sender();
     std::latch entered{1};
@@ -202,7 +203,7 @@ void stop_during_callback(backend_kind kind) {
     worker.join();
 }
 
-void wake_coalescing() {
+auto wake_coalescing() -> void {
     auto created = detail::submission_state::create(3);
     check(created.has_value(), "create wake state");
     auto& state = **created;
@@ -226,7 +227,7 @@ void wake_coalescing() {
     state.close();
 }
 
-void concurrent_teardown(backend_kind kind) {
+auto concurrent_teardown(backend_kind kind) -> void {
     auto loop = make_loop({.task_capacity = 8, .backend = kind});
     auto sender = loop->sender();
     std::latch first_post{1};
@@ -253,7 +254,7 @@ void concurrent_teardown(backend_kind kind) {
 
 } // namespace
 
-int main() {
+auto main() -> int {
     wake_coalescing();
     for (auto backend : {backend_kind::poll, backend_kind::epoll}) {
         for (int i = 0; i < 20; ++i) {

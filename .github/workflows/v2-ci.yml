@@ -11,6 +11,19 @@ permissions:
   contents: read
 
 jobs:
+  coding-style:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install lint toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14 clang-19 clang-tidy-19 cmake
+      - name: Check first-party coding style
+        run: bash tools/check-style.sh
+
   build-test:
     runs-on: ubuntu-24.04
     strategy:

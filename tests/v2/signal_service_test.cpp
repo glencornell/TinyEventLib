@@ -15,24 +15,24 @@ namespace {
 
 using namespace tinyevent;
 
-void check(bool condition, const char* message) {
+auto check(bool condition, const char* message) -> void {
     if (!condition) {
         std::cerr << message << '\n';
         std::exit(EXIT_FAILURE);
     }
 }
 
-sigset_t current_mask() {
+auto current_mask() -> sigset_t {
     sigset_t mask{};
     check(::pthread_sigmask(SIG_SETMASK, nullptr, &mask) == 0, "read current mask");
     return mask;
 }
 
-bool present(const sigset_t& mask, int signal) {
+auto present(const sigset_t& mask, int signal) -> bool {
     return ::sigismember(&mask, signal) == 1;
 }
 
-void same_mask(const sigset_t& expected) {
+auto same_mask(const sigset_t& expected) -> void {
     const auto actual = current_mask();
     for (int signal = 1; signal < NSIG; ++signal) {
         check(::sigismember(&actual, signal) == ::sigismember(&expected, signal),
@@ -40,13 +40,13 @@ void same_mask(const sigset_t& expected) {
     }
 }
 
-std::unique_ptr<event_loop> make_loop(loop_config config = {}) {
+auto make_loop(loop_config config = {}) -> std::unique_ptr<event_loop> {
     auto loop = event_loop::create(config);
     check(loop.has_value(), "create loop");
     return std::move(*loop);
 }
 
-void conformance(backend_kind kind) {
+auto conformance(backend_kind kind) -> void {
     auto loop = make_loop({.backend = kind});
     const auto baseline = current_mask();
     const std::array managed{SIGUSR1, SIGTERM};
@@ -120,7 +120,7 @@ void conformance(backend_kind kind) {
     same_mask(baseline);
 }
 
-void partial_failure() {
+auto partial_failure() -> void {
     auto loop = make_loop({.registration_capacity = 1, .backend = backend_kind::epoll});
     int fds[2]{};
     check(::pipe2(fds, O_NONBLOCK | O_CLOEXEC) == 0, "pipe");
@@ -143,23 +143,23 @@ void partial_failure() {
 
 class failing_backend final : public detail::wait_backend {
 public:
-    result<void> add(registration_id id, borrowed_fd, io_events) override {
+    auto add(registration_id id, borrowed_fd, io_events) -> result<void> override {
         id_ = id;
         return {};
     }
-    result<void> update(registration_id, io_events) override { return {}; }
-    result<void> wait_into(detail::wait_deadline, detail::ready_batch& batch) override {
+    auto update(registration_id, io_events) -> result<void> override { return {}; }
+    auto wait_into(detail::wait_deadline, detail::ready_batch& batch) -> result<void> override {
         batch = {{id_, io_events::error}};
         return {};
     }
-    result<void> attach_wake(borrowed_fd) override { return {}; }
-    result<void> retire(registration_id) override { return {}; }
-    void shutdown() noexcept override {}
+    auto attach_wake(borrowed_fd) -> result<void> override { return {}; }
+    auto retire(registration_id) -> result<void> override { return {}; }
+    auto shutdown() noexcept -> void override {}
 private:
     registration_id id_{};
 };
 
-void typed_failure() {
+auto typed_failure() -> void {
     const auto baseline = current_mask();
     auto loop = detail::event_loop_access::create({}, std::make_unique<failing_backend>());
     check(loop.has_value(), "fault injection loop");
@@ -175,7 +175,7 @@ void typed_failure() {
 
 } // namespace
 
-int main() {
+auto main() -> int {
     // This entire test executable runs in its own process. Arrange a known
     // preexisting mask (one unrelated signal blocked) and restore on exit.
     const auto original = current_mask();

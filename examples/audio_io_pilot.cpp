@@ -39,33 +39,33 @@ constexpr auto period = 5ms;
 constexpr std::size_t samples = 240 * 2;
 using pcm_block = std::array<std::int16_t, samples>;
 
-void check(bool condition, const char* what) {
+auto check(bool condition, const char* what) -> void {
     if (!condition) {
         throw std::runtime_error(what);
     }
 }
 
 template<class T>
-T checked(tv::result<T> result, const char* what) {
+auto checked(tv::result<T> result, const char* what) -> T {
     if (!result) {
         throw std::system_error(result.error(), what);
     }
     return std::move(*result);
 }
 
-void checked(tv::result<void> result, const char* what) {
+auto checked(tv::result<void> result, const char* what) -> void {
     if (!result) {
         throw std::system_error(result.error(), what);
     }
 }
 
-void syscall_ok(int result, const char* what) {
+auto syscall_ok(int result, const char* what) -> void {
     if (result < 0) {
         throw std::system_error(tv::system_error_from_errno(errno), what);
     }
 }
 
-std::array<tv::unique_fd, 2> adopt_pair(const int (&fds)[2]) {
+auto adopt_pair(const int (&fds)[2]) -> std::array<tv::unique_fd, 2> {
     auto first = tv::unique_fd::adopt(fds[0]);
     if (!first) {
         (void)::close(fds[0]);
@@ -80,14 +80,14 @@ std::array<tv::unique_fd, 2> adopt_pair(const int (&fds)[2]) {
     return {std::move(*first), std::move(*second)};
 }
 
-auto device_pair() {
+auto device_pair() -> std::array<tv::unique_fd, 2> {
     int fds[2]{};
     syscall_ok(::socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, fds),
                "socketpair");
     return adopt_pair(fds);
 }
 
-auto pipe_pair() {
+auto pipe_pair() -> std::array<tv::unique_fd, 2> {
     int fds[2]{};
     syscall_ok(::pipe2(fds, O_NONBLOCK | O_CLOEXEC), "pipe2");
     return adopt_pair(fds);
@@ -96,7 +96,7 @@ auto pipe_pair() {
 // An application adapter, not a library abstraction. Keep native pollfd order,
 // masks and revents for device-specific interpretation. The runtime watches
 // are wake hints; never interpret a partial callback batch as an entire set.
-tv::io_events interest_for(short events) {
+auto interest_for(short events) -> tv::io_events {
     constexpr auto supported = POLLIN | POLLOUT | POLLPRI;
     check((events & ~supported) == 0, "unsupported native poll interest");
     auto interest = tv::io_events::none;
@@ -106,7 +106,7 @@ tv::io_events interest_for(short events) {
     return interest;
 }
 
-bool refresh(std::span<pollfd> fds) {
+auto refresh(std::span<pollfd> fds) -> bool {
     for (auto& fd : fds) { fd.revents = 0; }
     const int ready = ::poll(fds.data(), static_cast<nfds_t>(fds.size()), 0);
     if (ready < 0 && errno == EINTR) { return false; } // retry on next wake
@@ -117,7 +117,7 @@ bool refresh(std::span<pollfd> fds) {
 // One runtime notification (budget = 1) must suffice to obtain a fresh
 // complete native set, including duplicate fd entries and terminal reports.
 // This is NOT a promise of atomic snapshots across different kernel waits.
-void verify_aggregate(tv::backend_kind backend) {
+auto verify_aggregate(tv::backend_kind backend) -> void {
     auto device = device_pair();
     auto hup = pipe_pair();
     auto err = pipe_pair();
@@ -159,7 +159,7 @@ void verify_aggregate(tv::backend_kind backend) {
     // All fd owners outlive the explicitly stopped loop.
 }
 
-bool send_block(int fd, const pcm_block& block) {
+auto send_block(int fd, const pcm_block& block) -> bool {
     const auto count = ::send(fd, block.data(), sizeof(block), MSG_NOSIGNAL);
     if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
         return false;
@@ -169,7 +169,7 @@ bool send_block(int fd, const pcm_block& block) {
     return true;
 }
 
-bool receive_block(int fd, pcm_block& block) {
+auto receive_block(int fd, pcm_block& block) -> bool {
     const auto count = ::recv(fd, block.data(), sizeof(block), MSG_TRUNC);
     if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
         return false;
@@ -182,7 +182,7 @@ bool receive_block(int fd, pcm_block& block) {
 // Force actual nonblocking backpressure independent of the host's timing.
 // Writable notifications must resume after space is freed, then disappear
 // when interest is disabled. Setup/drain loops have an explicit finite cap.
-void verify_backpressure(tv::backend_kind backend) {
+auto verify_backpressure(tv::backend_kind backend) -> void {
     auto device = device_pair();
     const int buffer_bytes = 4096;
     syscall_ok(::setsockopt(device[0].native_handle(), SOL_SOCKET, SO_SNDBUF,
@@ -217,25 +217,26 @@ void verify_backpressure(tv::backend_kind backend) {
     checked(loop->stop(), "stop backpressure loop");
 }
 
-std::int16_t sample(std::size_t sequence, std::size_t index) noexcept {
+auto sample(std::size_t sequence, std::size_t index) noexcept -> std::int16_t {
     return static_cast<std::int16_t>((sequence + index) % 30000U);
 }
 
-sigset_t mask_now() {
+auto mask_now() -> sigset_t {
     sigset_t mask{};
     const int error = ::pthread_sigmask(SIG_SETMASK, nullptr, &mask);
     if (error != 0) { throw std::system_error(tv::system_error_from_errno(error), "read signal mask"); }
     return mask;
 }
 
-bool equal_mask(const sigset_t& a, const sigset_t& b) {
+auto equal_mask(const sigset_t& a, const sigset_t& b) -> bool {
     for (int signo = 1; signo < NSIG; ++signo) {
         if (::sigismember(&a, signo) != ::sigismember(&b, signo)) { return false; }
     }
     return true;
 }
 
-void report(std::string_view label, std::vector<clock_type::duration>& values, std::size_t count) {
+auto report(std::string_view label, std::vector<clock_type::duration>& values, std::size_t count)
+    -> void {
     if (count == 0) { return; }
     const auto end = values.begin() + static_cast<std::ptrdiff_t>(count);
     std::sort(values.begin(), end);
@@ -245,7 +246,7 @@ void report(std::string_view label, std::vector<clock_type::duration>& values, s
               << " p99=" << us(values[p99]) << " max=" << us(values[count - 1]) << '\n';
 }
 
-void run_pilot(tv::backend_kind backend, std::size_t target, bool with_worker) {
+auto run_pilot(tv::backend_kind backend, std::size_t target, bool with_worker) -> void {
     verify_aggregate(backend);
     verify_backpressure(backend);
 
@@ -461,7 +462,7 @@ void run_pilot(tv::backend_kind backend, std::size_t target, bool with_worker) {
 }
 } // namespace
 
-int main(int argc, char** argv) {
+auto main(int argc, char** argv) -> int {
     try {
         const auto backend = argc > 1 ? std::string_view{argv[1]} : "poll";
         check(backend == "poll" || backend == "epoll", "backend must be poll or epoll");

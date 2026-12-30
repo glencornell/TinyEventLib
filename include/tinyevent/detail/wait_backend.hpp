@@ -26,15 +26,15 @@ struct ready_notification {
 using ready_batch = std::vector<ready_notification>;
 using ready_callback = std::move_only_function<result<void>(io_events)>;
 
-[[nodiscard]] constexpr bool valid_interest(io_events events) noexcept {
+[[nodiscard]] constexpr auto valid_interest(io_events events) noexcept -> bool {
     constexpr auto allowed = io_events::readable | io_events::writable | io_events::priority;
     return (events & allowed) == events;
 }
 
 // Convert an absolute steady-clock deadline to Linux millisecond wait
 // semantics without overflowing on distant deadlines or truncating early.
-[[nodiscard]] inline int wait_timeout_ms(wait_deadline deadline,
-    std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) noexcept {
+[[nodiscard]] inline auto wait_timeout_ms(wait_deadline deadline,
+    std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) noexcept -> int {
     using namespace std::chrono;
     if (!deadline) {
         return -1;
@@ -52,14 +52,15 @@ using ready_callback = std::move_only_function<result<void>(io_events)>;
 class wait_backend {
 public:
     virtual ~wait_backend() = default;
-    [[nodiscard]] virtual result<void> add(
-        registration_id id, borrowed_fd fd, io_events interest) = 0;
-    [[nodiscard]] virtual result<void> update(registration_id id, io_events interest) = 0;
+    [[nodiscard]] virtual auto add(
+        registration_id id, borrowed_fd fd, io_events interest) -> result<void> = 0;
+    [[nodiscard]] virtual auto update(registration_id id, io_events interest) -> result<void> = 0;
     // Reuse caller-owned storage. The previous batch is exhausted before
     // this call; implementations clear it and append the next snapshot.
-    [[nodiscard]] virtual result<void> wait_into(wait_deadline deadline, ready_batch& batch) = 0;
+    [[nodiscard]] virtual auto wait_into(wait_deadline deadline, ready_batch& batch)
+        -> result<void> = 0;
     // Only the internal conformance tests need a standalone returned batch.
-    [[nodiscard]] result<ready_batch> wait(wait_deadline deadline) {
+    [[nodiscard]] auto wait(wait_deadline deadline) -> result<ready_batch> {
         ready_batch batch;
         auto waited = wait_into(deadline, batch);
         if (!waited) {
@@ -68,33 +69,35 @@ public:
         return batch;
     }
     // Strict profile must reserve all scratch capacity before dispatch.
-    [[nodiscard]] virtual result<void> prepare(std::size_t) {
+    [[nodiscard]] virtual auto prepare(std::size_t) -> result<void> {
         return std::unexpected(make_error_code(runtime_errc::unsupported_operation));
     }
     // A private wake fd, not a user registration or callback. Wait returns
     // even if only this descriptor is readable; the owner drains it.
-    [[nodiscard]] virtual result<void> attach_wake(borrowed_fd fd) = 0;
+    [[nodiscard]] virtual auto attach_wake(borrowed_fd fd) -> result<void> = 0;
     // Retire cancelled registrations before reclaiming their callback storage.
-    [[nodiscard]] virtual result<void> retire(registration_id id) = 0;
+    [[nodiscard]] virtual auto retire(registration_id id) -> result<void> = 0;
     // Terminal, idempotent cleanup of all backend registrations. Must not
     // execute callbacks; normal operation errors are reported by wait/retire.
-    virtual void shutdown() noexcept = 0;
+    virtual auto shutdown() noexcept -> void = 0;
 };
 
 // Internal injection seam, not a public backend-extension API.
 struct event_loop_access {
-    [[nodiscard]] static result<std::unique_ptr<event_loop>> create(
+    [[nodiscard]] static auto create(
         loop_config config, std::unique_ptr<wait_backend> backend,
-        clock_source clock = []() noexcept { return timer_clock::now(); }) {
+        clock_source clock = []() noexcept { return timer_clock::now(); })
+        -> result<std::unique_ptr<event_loop>> {
         return event_loop::create_with_backend(config, std::move(backend), std::move(clock));
     }
-    [[nodiscard]] static bool running(event_loop& loop);
-    [[nodiscard]] static result<void> registration_admission(event_loop& loop);
-    [[nodiscard]] static bool bounded(event_loop& loop);
-    [[nodiscard]] static result<registration> register_ready(
-        event_loop& loop, io_callback callback);
-    [[nodiscard]] static result<registration> watch_internal(
-        event_loop& loop, borrowed_fd fd, io_events interest, ready_callback callback);
+    [[nodiscard]] static auto running(event_loop& loop) -> bool;
+    [[nodiscard]] static auto registration_admission(event_loop& loop) -> result<void>;
+    [[nodiscard]] static auto bounded(event_loop& loop) -> bool;
+    [[nodiscard]] static auto register_ready(
+        event_loop& loop, io_callback callback) -> result<registration>;
+    [[nodiscard]] static auto watch_internal(
+        event_loop& loop, borrowed_fd fd, io_events interest, ready_callback callback)
+        -> result<registration>;
 };
 
 } // namespace tinyevent::detail

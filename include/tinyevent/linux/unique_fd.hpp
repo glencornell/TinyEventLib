@@ -10,8 +10,8 @@ public:
     constexpr borrowed_fd() noexcept = default;
     explicit constexpr borrowed_fd(int fd) noexcept : fd_(fd >= 0 ? fd : -1) {}
 
-    [[nodiscard]] constexpr int native_handle() const noexcept { return fd_; }
-    [[nodiscard]] constexpr bool valid() const noexcept { return fd_ >= 0; }
+    [[nodiscard]] constexpr auto native_handle() const noexcept -> int { return fd_; }
+    [[nodiscard]] constexpr auto valid() const noexcept -> bool { return fd_ >= 0; }
     [[nodiscard]] explicit constexpr operator bool() const noexcept { return valid(); }
 
 private:
@@ -26,24 +26,24 @@ public:
     ~unique_fd() noexcept;
 
     unique_fd(const unique_fd&) = delete;
-    unique_fd& operator=(const unique_fd&) = delete;
+    auto operator=(const unique_fd&) -> unique_fd& = delete;
     unique_fd(unique_fd&& other) noexcept;
-    unique_fd& operator=(unique_fd&& other) noexcept;
+    auto operator=(unique_fd&& other) noexcept -> unique_fd&;
 
     // On failure ownership stays with the caller. Does not alter fd flags.
-    [[nodiscard]] static result<unique_fd> adopt(int fd) noexcept;
+    [[nodiscard]] static auto adopt(int fd) noexcept -> result<unique_fd>;
 
-    [[nodiscard]] int native_handle() const noexcept { return fd_; }
-    [[nodiscard]] bool valid() const noexcept { return fd_ >= 0; }
+    [[nodiscard]] auto native_handle() const noexcept -> int { return fd_; }
+    [[nodiscard]] auto valid() const noexcept -> bool { return fd_ >= 0; }
     [[nodiscard]] explicit operator bool() const noexcept { return valid(); }
-    [[nodiscard]] borrowed_fd borrow() const noexcept { return borrowed_fd{fd_}; }
+    [[nodiscard]] auto borrow() const noexcept -> borrowed_fd { return borrowed_fd{fd_}; }
 
     // Transfers ownership to the caller, leaving this object empty.
-    [[nodiscard]] int release() noexcept;
+    [[nodiscard]] auto release() noexcept -> int;
 
     // Closes the descriptor and leaves this object empty even on close error.
     // An empty owner resets successfully.
-    [[nodiscard]] result<void> reset() noexcept;
+    [[nodiscard]] auto reset() noexcept -> result<void>;
 
 private:
     explicit unique_fd(int fd) noexcept : fd_(fd) {}

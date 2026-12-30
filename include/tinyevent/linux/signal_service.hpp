@@ -21,20 +21,21 @@ struct signal_config {
 // The referenced event_loop must outlive this service.
 class signal_service final {
 public:
-    [[nodiscard]] static result<std::unique_ptr<signal_service>> create(
-        event_loop& loop, std::span<const int> managed, signal_config config = {});
+    [[nodiscard]] static auto create(
+        event_loop& loop, std::span<const int> managed, signal_config config = {})
+        -> result<std::unique_ptr<signal_service>>;
     ~signal_service() noexcept;
 
     signal_service(const signal_service&) = delete;
-    signal_service& operator=(const signal_service&) = delete;
+    auto operator=(const signal_service&) -> signal_service& = delete;
     signal_service(signal_service&&) = delete;
-    signal_service& operator=(signal_service&&) = delete;
+    auto operator=(signal_service&&) -> signal_service& = delete;
 
-    [[nodiscard]] result<registration> subscribe(int signal, signal_callback callback);
+    [[nodiscard]] auto subscribe(int signal, signal_callback callback) -> result<registration>;
 
     // Stop/join workers and leave dispatch before close. Restores the exact
     // coordinating thread mask; pending signals retain normal POSIX semantics.
-    [[nodiscard]] result<void> close();
+    [[nodiscard]] auto close() -> result<void>;
 
 private:
     struct impl;

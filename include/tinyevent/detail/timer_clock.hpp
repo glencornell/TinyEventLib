@@ -20,8 +20,8 @@ using clock_source = std::move_only_function<timer_clock::time_point() const noe
 // even for large or non-finite user-supplied duration representations.
 template<typename Rep, typename Period>
     requires std::is_arithmetic_v<Rep>
-[[nodiscard]] result<timer_clock::duration> checked_timer_duration(
-    std::chrono::duration<Rep, Period> input) noexcept {
+[[nodiscard]] auto checked_timer_duration(
+    std::chrono::duration<Rep, Period> input) noexcept -> result<timer_clock::duration> {
     using duration = timer_clock::duration;
     using native_rep = duration::rep;
     static_assert(std::is_integral_v<native_rep> && std::is_signed_v<native_rep>);
@@ -53,8 +53,9 @@ template<typename Rep, typename Period>
     }
 }
 
-[[nodiscard]] inline result<timer_clock::time_point> add_positive_duration(
-    timer_clock::time_point base, timer_clock::duration delay) noexcept {
+[[nodiscard]] inline auto add_positive_duration(
+    timer_clock::time_point base, timer_clock::duration delay) noexcept
+    -> result<timer_clock::time_point> {
     if (delay <= timer_clock::duration::zero()) {
         return base;
     }
@@ -64,9 +65,9 @@ template<typename Rep, typename Period>
     return base + delay;
 }
 
-[[nodiscard]] inline result<timer_clock::time_point> next_periodic_deadline(
+[[nodiscard]] inline auto next_periodic_deadline(
     timer_clock::time_point previous, timer_clock::time_point now,
-    timer_clock::duration period) noexcept {
+    timer_clock::duration period) noexcept -> result<timer_clock::time_point> {
     using rep = timer_clock::duration::rep;
     using unsigned_rep = std::make_unsigned_t<rep>;
     if (period <= timer_clock::duration::zero() || now < previous) {

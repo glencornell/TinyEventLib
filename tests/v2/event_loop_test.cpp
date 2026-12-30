@@ -12,7 +12,7 @@
 
 namespace {
 
-void check(bool condition, const char* message) {
+auto check(bool condition, const char* message) -> void {
     if (!condition) {
         std::cerr << message << '\n';
         std::exit(EXIT_FAILURE);
@@ -27,7 +27,8 @@ struct fake_backend final : detail::wait_backend {
     detail::ready_batch next;
     std::vector<registration_id> retired;
     bool closed{false};
-    result<void> wait_into(detail::wait_deadline deadline, detail::ready_batch& batch) override {
+    auto wait_into(detail::wait_deadline deadline, detail::ready_batch& batch)
+        -> result<void> override {
         waits.push_back(deadline);
         if (error) {
             return std::unexpected(error);
@@ -35,16 +36,16 @@ struct fake_backend final : detail::wait_backend {
         batch = std::exchange(next, {});
         return {};
     }
-    result<void> add(registration_id, borrowed_fd, io_events) override { return {}; }
-    result<void> update(registration_id, io_events) override { return {}; }
-    result<void> attach_wake(borrowed_fd) override { return {}; }
-    result<void> retire(registration_id id) override { retired.push_back(id); return {}; }
-    void shutdown() noexcept override { closed = true; }
+    auto add(registration_id, borrowed_fd, io_events) -> result<void> override { return {}; }
+    auto update(registration_id, io_events) -> result<void> override { return {}; }
+    auto attach_wake(borrowed_fd) -> result<void> override { return {}; }
+    auto retire(registration_id id) -> result<void> override { retired.push_back(id); return {}; }
+    auto shutdown() noexcept -> void override { closed = true; }
 };
 
 } // namespace
 
-int main() {
+auto main() -> int {
     static_assert(!std::is_move_constructible_v<event_loop>);
 
     auto invalid = event_loop::create({.task_capacity = 0});

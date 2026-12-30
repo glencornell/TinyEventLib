@@ -8,7 +8,7 @@
 namespace tinyevent::detail {
 namespace {
 
-[[nodiscard]] short native_interest(io_events interest) noexcept {
+[[nodiscard]] auto native_interest(io_events interest) noexcept -> short {
     short bits = 0;
     if (any(interest & io_events::readable)) {
         bits |= POLLIN;
@@ -22,7 +22,7 @@ namespace {
     return bits;
 }
 
-[[nodiscard]] io_events typed_events(short bits) noexcept {
+[[nodiscard]] auto typed_events(short bits) noexcept -> io_events {
     auto events = io_events::none;
     if ((bits & POLLIN) != 0) { events |= io_events::readable; }
     if ((bits & POLLOUT) != 0) { events |= io_events::writable; }
@@ -37,7 +37,7 @@ class poll_backend final : public wait_backend {
 public:
     explicit poll_backend(poll_function call) noexcept : poll_call_(call) {}
 
-    result<void> add(registration_id id, borrowed_fd fd, io_events interest) override {
+    auto add(registration_id id, borrowed_fd fd, io_events interest) -> result<void> override {
         if (stopped_) {
             return std::unexpected(make_error_code(runtime_errc::stopped));
         }
@@ -60,7 +60,7 @@ public:
         }
     }
 
-    result<void> update(registration_id id, io_events interest) override {
+    auto update(registration_id id, io_events interest) -> result<void> override {
         if (stopped_) {
             return std::unexpected(make_error_code(runtime_errc::stopped));
         }
@@ -75,7 +75,7 @@ public:
         return {};
     }
 
-    result<void> prepare(std::size_t capacity) override {
+    auto prepare(std::size_t capacity) -> result<void> override {
         // One extra slot for the private wake descriptor.
         if (capacity >= descriptors_.max_size() || capacity >= identities_.max_size()) {
             return std::unexpected(make_error_code(runtime_errc::capacity_exhausted));
@@ -90,7 +90,7 @@ public:
         }
     }
 
-    result<void> wait_into(wait_deadline deadline, ready_batch& batch) override {
+    auto wait_into(wait_deadline deadline, ready_batch& batch) -> result<void> override {
         if (stopped_) {
             return std::unexpected(make_error_code(runtime_errc::stopped));
         }
@@ -157,7 +157,7 @@ public:
         }
     }
 
-    result<void> attach_wake(borrowed_fd fd) override {
+    auto attach_wake(borrowed_fd fd) -> result<void> override {
         if (stopped_ || wake_ || !fd) {
             return std::unexpected(make_error_code(runtime_errc::invalid_argument));
         }
@@ -165,12 +165,12 @@ public:
         return {};
     }
 
-    result<void> retire(registration_id id) override {
+    auto retire(registration_id id) -> result<void> override {
         watches_.erase(id);
         return {};
     }
 
-    void shutdown() noexcept override {
+    auto shutdown() noexcept -> void override {
         stopped_ = true;
         watches_.clear();
         wake_ = {};
@@ -188,7 +188,7 @@ private:
 
 } // namespace
 
-result<std::unique_ptr<wait_backend>> make_poll_backend(poll_function poll_call) {
+auto make_poll_backend(poll_function poll_call) -> result<std::unique_ptr<wait_backend>> {
     if (!poll_call) {
         return std::unexpected(make_error_code(runtime_errc::invalid_argument));
     }

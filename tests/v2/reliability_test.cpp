@@ -28,19 +28,19 @@ using namespace tinyevent;
 using namespace std::chrono_literals;
 using clock_type = event_loop::clock_type;
 
-void check(bool condition, const char* message) {
+auto check(bool condition, const char* message) -> void {
     if (!condition) {
         std::cerr << message << '\n';
         std::exit(EXIT_FAILURE);
     }
 }
 template<typename T>
-T take(result<T> value) {
+auto take(result<T> value) -> T {
     check(value.has_value(), "fixture result");
     return std::move(*value);
 }
 
-std::unique_ptr<event_loop> virtual_loop(loop_config config, clock_type::time_point& now) {
+auto virtual_loop(loop_config config, clock_type::time_point& now) -> std::unique_ptr<event_loop> {
     auto backend = config.backend == backend_kind::poll ? detail::make_poll_backend()
                                                         : detail::make_epoll_backend();
     return take(detail::event_loop_access::create(config, take(std::move(backend)),
@@ -48,13 +48,13 @@ std::unique_ptr<event_loop> virtual_loop(loop_config config, clock_type::time_po
 }
 
 struct pipe_pair { unique_fd reader, writer; };
-pipe_pair make_pipe() {
+auto make_pipe() -> pipe_pair {
     int descriptors[2]{};
     check(::pipe2(descriptors, O_CLOEXEC | O_NONBLOCK) == 0, "pipe fixture");
     return {take(unique_fd::adopt(descriptors[0])), take(unique_fd::adopt(descriptors[1]))};
 }
 
-void descriptor_reuse(backend_kind backend) {
+auto descriptor_reuse(backend_kind backend) -> void {
     auto old_pipe = make_pipe();
     // Open replacement endpoints before closing the old reader, so dup3
     // can deterministically assign its same numeric descriptor.
@@ -95,7 +95,7 @@ void descriptor_reuse(backend_kind backend) {
     check(loop->stop().has_value(), "terminate descriptor fixture");
 }
 
-void bounded_scheduling_stress(backend_kind backend) {
+auto bounded_scheduling_stress(backend_kind backend) -> void {
     constexpr std::size_t count = 96;
     struct model_entry {
         int period{};
@@ -181,7 +181,7 @@ struct lifetime_probe {
     ~lifetime_probe() { destroyed = true; }
 };
 
-void abandonment_during_claim(backend_kind backend) {
+auto abandonment_during_claim(backend_kind backend) -> void {
     for (int trial = 0; trial < 25; ++trial) {
         auto now = clock_type::time_point::min();
         auto loop = virtual_loop({.backend = backend, .profile = runtime_profile::bounded}, now);
@@ -210,7 +210,7 @@ void abandonment_during_claim(backend_kind backend) {
     }
 }
 
-void signal_callback_failure(backend_kind backend) {
+auto signal_callback_failure(backend_kind backend) -> void {
     auto loop = take(event_loop::create({.backend = backend}));
     const std::array signals{SIGUSR1};
     auto service = take(signal_service::create(*loop, signals));
@@ -225,7 +225,7 @@ void signal_callback_failure(backend_kind backend) {
           "close after signal callback failure");
 }
 
-void stopped_handoff() {
+auto stopped_handoff() -> void {
     auto loop = take(event_loop::create());
     check(loop->stop().has_value(), "terminal stop on owner");
     std::jthread other([owned = std::move(loop)]() mutable { owned.reset(); });
@@ -233,7 +233,7 @@ void stopped_handoff() {
 
 constexpr int contract_exit = 86;
 
-void fatal_scenario(std::string_view mode) {
+auto fatal_scenario(std::string_view mode) -> void {
     std::set_terminate([] { std::_Exit(contract_exit); });
     if (mode == "--foreign-live-loop") {
         auto loop = take(event_loop::create());
@@ -257,7 +257,7 @@ void fatal_scenario(std::string_view mode) {
     std::_Exit(0); // A fatal contract test must never reach this point.
 }
 
-void verify_fatal_contract(char* executable, const char* mode) {
+auto verify_fatal_contract(char* executable, const char* mode) -> void {
     // Separate process, no intentional undefined behavior in the normal
     // test process, and exact termination-handler exit status (not "any fail").
     char* arguments[]{executable, const_cast<char*>(mode), nullptr};
@@ -271,7 +271,7 @@ void verify_fatal_contract(char* executable, const char* mode) {
 }
 } // namespace
 
-int main(int argc, char** argv) {
+auto main(int argc, char** argv) -> int {
     if (argc == 2) { fatal_scenario(argv[1]); }
     for (const auto mode : {"--foreign-live-loop", "--recursive-loop",
                             "--foreign-thread-owner", "--foreign-signal-service"}) {
