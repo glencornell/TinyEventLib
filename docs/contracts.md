@@ -1,4 +1,4 @@
-# TinyEventLib v2 API contracts
+# TinyEventLib API contracts
 
 ## Result and error handling
 

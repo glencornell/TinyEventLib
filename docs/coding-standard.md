@@ -1,8 +1,8 @@
-# TinyEventLib V2 coding standard
+# TinyEventLib coding standard
 
 This standard applies to first-party C++23 headers and implementation files,
 tests (including test helpers and consumer tests), examples, benchmarks and new
-documentation snippets. Generated code, third-party code and historical V1
+documentation snippets. Generated code, third-party code and historical
 revisions are not migration targets. Read the [API contracts](contracts.md)
 before changing runtime behavior.
 
@@ -55,7 +55,7 @@ not a performance or allocation optimization.
 
 - The canonical namespace is `tinyevent`; the optional shorthand `tv` is
   introduced explicitly by `<tinyevent/tv.hpp>`, never transitively by other
-  public headers. Preserve existing V2 naming and use descriptive identifiers.
+  public headers. Use descriptive lower_snake_case identifiers for types and functions.
 - Express recoverable runtime failures as `result<T>` (the library's
   `std::expected<T, std::error_code>` alias), not unchecked status values.
   Mark results and handles whose omission is likely a bug with `[[nodiscard]]`;
@@ -68,8 +68,7 @@ not a performance or allocation optimization.
 - Specify `noexcept` only when all supported paths meet that contract.
   Prefer concepts/requires clauses over new SFINAE machinery; use standard
   C++23 facilities rather than custom wrappers when they meet the requirements.
-- Keep implementation-only types in `detail`. Do not introduce a Qt
-  compatibility layer or broaden the supported platform surface for style.
+- Keep implementation-only types in `detail`. Do not introduce compatibility layers or broaden the supported platform surface for style.
 
 These guidelines describe how to write and review new code. A style-only
 migration must not change signatures' types, overload resolution, exception

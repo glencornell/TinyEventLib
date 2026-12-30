@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 project(TinyEventLib VERSION 2.0.0 LANGUAGES CXX)
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    message(FATAL_ERROR "TinyEventLib 2.0 currently supports Linux only.")
+    message(FATAL_ERROR "TinyEventLib currently supports Linux only.")
 endif()
 
 set(CMAKE_CXX_STANDARD 23)
@@ -35,15 +35,15 @@ include(cmake/CheckCxx23.cmake)
 include(cmake/Development.cmake)
 
 add_library(tinyevent
-    src/v2/result.cpp
-    src/v2/registration.cpp
-    src/v2/submission_handle.cpp
-    src/v2/event_loop.cpp
-    src/v2/event_loop_thread.cpp
-    src/v2/linux/unique_fd.cpp
-    src/v2/linux/poll_backend.cpp
-    src/v2/linux/epoll_backend.cpp
-    src/v2/linux/signal_service.cpp
+    src/result.cpp
+    src/registration.cpp
+    src/submission_handle.cpp
+    src/event_loop.cpp
+    src/event_loop_thread.cpp
+    src/linux/unique_fd.cpp
+    src/linux/poll_backend.cpp
+    src/linux/epoll_backend.cpp
+    src/linux/signal_service.cpp
 )
 add_library(tinyevent::tinyevent ALIAS tinyevent)
 target_compile_features(tinyevent PUBLIC cxx_std_23)
@@ -114,7 +114,7 @@ endif()
 
 if(TINYEVENT_BUILD_TESTS)
     enable_testing()
-    add_subdirectory(tests/v2)
+    add_subdirectory(tests/runtime)
 endif()
 
 option(TINYEVENT_BUILD_BENCHMARKS "Build instrumented runtime benchmarks" OFF)

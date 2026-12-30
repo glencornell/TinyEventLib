@@ -18,7 +18,7 @@ else()
     # Only search the relocated prefix; do not silently use an existing package.
     find_package(TinyEventLib 1 CONFIG QUIET PATHS "${TINY_TEST_PREFIX}" NO_DEFAULT_PATH)
     if(TinyEventLib_FOUND)
-        message(FATAL_ERROR "A v2 package must not satisfy a v1 request")
+        message(FATAL_ERROR "Package must reject an incompatible major-version request")
     endif()
     # Exercise the documented CMAKE_PREFIX_PATH lookup and exact version.
     set(CMAKE_FIND_USE_PACKAGE_REGISTRY OFF)

@@ -2,7 +2,7 @@
 
 ## Decision
 
-The initial v2 runtime allocated temporary native wait buffers and ready
+The original runtime baseline allocated temporary native wait buffers and ready
 batches on each kernel wait, a list node for each accepted task, and a
 temporary signal subscription snapshot on each delivered signal record.
 Periodic timer rescheduling already reused its deadline map node. These
@@ -76,7 +76,7 @@ The prebuilt benchmark excludes those initial task allocations.
 
 ### Reproduce the original baseline
 
-The measurements before this change used v2 commit
+The measurements before this change used commit
 `d14481118051ec91ff19191cbec2e2e7572cd162`.
 Build that revision in a separate checkout and use the benchmark source
 from the current checkout with the baseline compile definition; do not

@@ -1,44 +1,25 @@
-# TinyEventLib 2.0 release-candidate checklist
+# TinyEventLib release checklist
 
-The `v2` branch is the breaking Linux-first redesign. The implementation
-work packages TV-01 through TV-15 are tracked in
-[issue #1](https://github.com/glencornell/TinyEventLib/issues/1); the final
-documentation and packaging evidence is recorded in
-[issue #16](https://github.com/glencornell/TinyEventLib/issues/16).
-This document describes the release gates; it is not authorization to
+This document describes release gates; it is not authorization to
 publish a release. **A maintainer must approve the release and its exact
 revision before a tag or GitHub release is created.**
 
-## Migration and scope
+## Scope
 
-Version 1 remains available on the original branch/history. V2 removes
-the Qt-inspired implementation, old test framework and examples, and
-the stale GoogleTest submodule declaration from its release tree.
-
-| Former concept | V2 direction |
-| --- | --- |
-| Global application/dispatcher and QObject-derived ownership | Explicit owner-thread `event_loop`; application-owned resources; RAII |
-| QSocketNotifier/QIODevice wrappers | Borrowed Linux fd plus `watch`, typed interests/reports; native I/O outside the library |
-| QTimer | Scoped monotonic one-shot/periodic registration |
-| QPosixSignal | Coordinated Linux `signal_service`, blocked mask and signalfd |
-| Signal/slot, property, object tree, custom callable references | Ordinary C++ calls, explicit move-only callbacks, scoped registrations and tasks; no generic replacement framework |
-| Implicit worker management | Explicit sender capability and optional `event_loop_thread` |
-
-There is no source or binary compatibility with v1. The supported
-interface is the installed C++23 header set and CMake target. Linux is
-the only implementation platform. Poll is the default reference backend;
-epoll is selectable. No io_uring, Qt API/emulation, GUI framework,
-object/property/event bus, ALSA/RTP abstractions, coroutine executor,
-FreeRTOS port or embedded dependency is included. FreeRTOS feasibility is
-a separate post-2.0 investigation ([#17](https://github.com/glencornell/TinyEventLib/issues/17)).
+The supported interface is the installed C++23 header set and CMake target.
+Linux is the only implementation platform. Poll is the default reference
+backend; epoll is selectable. No io_uring, GUI/application framework,
+object/property/event bus, ALSA/RTP abstractions, coroutine executor or
+FreeRTOS implementation is included. FreeRTOS feasibility is a separate
+future investigation ([#17](https://github.com/glencornell/TinyEventLib/issues/17)).
 
 ## Verification to complete before release approval
 
 Use the issue tracker and successful CI run **on the candidate revision**
 as evidence (do not infer approval from a prior green revision).
 
-- [ ] All TV-01…TV-15 issues accepted, with their evidence and limitations.
-- [ ] [V2 coding standard](coding-standard.md) and Clang-Tidy style gate pass.
+- [ ] All release-blocking issues resolved, with evidence and limitations.
+- [ ] [coding standard](coding-standard.md) and Clang-Tidy style gate pass.
 - [ ] GCC 14/libstdc++ 14 and Clang 19/libstdc++ 14: Debug and Release,
   warnings-as-errors, full poll/epoll conformance, public-header and
   nodiscard checks, deterministic reliability/failure regression tests.
@@ -53,7 +34,7 @@ as evidence (do not infer approval from a prior green revision).
   explicit alias and canonical header checks, and source-embedded consumer.
   Shared Release conformance also passes; the static-only syscall-wrap
   fault-injection test is intentionally not part of shared builds.
-- [ ] Inspect release tree and installed files: only V2 supported headers
+- [ ] Inspect release tree and installed files: only supported headers
   and required template support, no legacy frameworks or developer
   binaries; correct MIT notice/license, relocatable CMake config and
   transitive C++23/thread dependency.
@@ -67,8 +48,7 @@ as evidence (do not infer approval from a prior green revision).
 Once approved, the maintainer can select the release revision, verify CI
 again for that exact commit, publish release notes and the intended
 versioned tag/release, and decide whether/how to update the default branch.
-Until then, retain `v2` as a candidate and keep the overarching tracker
-open. No release is implied by version 2.0.0 in CMake metadata.
+No release is implied by the version in CMake metadata.
 
 ## Known constraints and adoption gates
 

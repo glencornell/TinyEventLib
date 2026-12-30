@@ -30,15 +30,15 @@ cmake -S "$root" -B "$build_dir/runtime" \
 
 # Include the generated one-header translation units to check every library
 # header (even those not used by a particular runtime or test translation unit).
-find "$root/src" "$root/tests/v2" "$root/tests/support" \
+find "$root/src" "$root/tests/runtime" "$root/tests/support" \
     "$root/examples" "$root/benchmarks" -name '*.cpp' ! -name nodiscard_probe.cpp -print0 \
     | xargs -0 -r -P "$jobs" -n 1 "$tidy" "$config" -p "$build_dir/runtime"
-find "$build_dir/runtime/tests/v2" -name 'header_*.cpp' -print0 \
+find "$build_dir/runtime/tests/runtime" -name 'header_*.cpp' -print0 \
     | xargs -0 -r -P "$jobs" -n 1 "$tidy" "$config" -p "$build_dir/runtime"
 
 # The nodiscard probe is deliberately not a normal build target. Check its
 # positive configuration so the expected negative compilation is not linted.
-"$tidy" "$config" "$root/tests/v2/nodiscard_probe.cpp" -- \
+"$tidy" "$config" "$root/tests/runtime/nodiscard_probe.cpp" -- \
     -std=c++23 "$flags" -I"$root/include" -DPROBE=1
 
 # The consumer project is intentionally independent of the runtime build.

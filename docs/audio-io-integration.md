@@ -5,7 +5,7 @@
 The Linux C++23 runtime has a usable **synthetic** audio/control-plane pilot
 without any new production API. This verifies the runtime composition and
 ownership model, not ALSA hardware behavior or end-to-end RTP audio quality.
-There is no ALSA, codec, RTP, Qt, io_uring or FreeRTOS dependency in the
+There is no ALSA, codec, RTP, io_uring or FreeRTOS dependency in the
 library or example. The actual `trx3` adoption is separate.
 
 The executable [audio_io_pilot.cpp](../examples/audio_io_pilot.cpp) is an
@@ -255,11 +255,10 @@ higher-resolution poll/epoll wait later, not adding io_uring.
 No numerical jitter SLO, device hardware, scheduler policy or controlled
 network load was supplied for this pilot. No hard-real-time claim is made.
 
-No consumer-specific abstraction belongs in the minimal V2 interface on
+No consumer-specific abstraction belongs in the public interface on
 this evidence. Actual ALSA/RTP integration and target SLO validation,
 including the blocking/dependency issues above, remain gates for adopting
 the library in `trx3`, not reasons to claim this synthetic test fails.
 They should be tracked in that downstream project and not implemented by
-copying application code here. TV-15 (#16) documentation/install/export
-verification and maintainer release approval still gate V2 packaging and
-release; FreeRTOS feasibility remains deferred.
+copying application code here. See the [release checklist](release-checklist.md)
+for library packaging and release requirements; FreeRTOS feasibility remains deferred.

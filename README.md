@@ -1,9 +1,6 @@
-# TinyEventLib 2.0
+# TinyEventLib
 
-Small, modern C++23 event runtime for Linux. The `v2` branch is the
-intentionally breaking successor to the Qt-inspired educational project
-and is a **release candidate pending maintainer approval**, not a
-published release.
+Small, modern C++23 event runtime for Linux.
 
 TinyEventLib provides owner-thread dispatch, Linux poll/epoll readiness,
 monotonic timers, coordinated POSIX signals, bounded task submission and
@@ -80,8 +77,7 @@ The canonical namespace is `tinyevent`; explicitly include
   not the loop itself. Stop is terminal and cooperative.
 - Descriptor ownership is explicit; borrowed fd registrations must be
   synchronously detached before the fd is closed/replaced, or stop first.
-- Move-only callbacks and scoped registrations replace Qt-style objects
-  and custom callable wrappers. Signal service mask coordination must
+- Move-only callbacks and scoped registrations make lifetime explicit. Signal service mask coordination must
   precede worker creation, with worker join before mask restoration.
 - General mode permits dynamic registration. Bounded mode seals the
   topology at first dispatch; pre-register callbacks and choose capacities
@@ -98,7 +94,7 @@ does not demonstrate actual ALSA/RTP performance.
 
 ## Verification and release
 
-See the [V2 coding standard](docs/coding-standard.md) for function syntax,
+See the [coding standard](docs/coding-standard.md) for function syntax,
 API conventions and the opt-in Clang-Tidy style check.
 
 - [Reliability acceptance](docs/reliability.md)
@@ -108,9 +104,7 @@ API conventions and the opt-in Clang-Tidy style check.
 - [Design plan](docs/TinyEventLib-2.0-Plan.md) and
   [modernization tracker](https://github.com/glencornell/TinyEventLib/issues/1)
 
-V1 Qt-era files are removed from the V2 release tree, with the historical
-implementation available in Git history. No backward compatibility,
-io_uring, general-purpose framework or FreeRTOS port is planned for 2.0.
-FreeRTOS feasibility is deferred until after the Linux release.
+No io_uring, general-purpose application framework or FreeRTOS port is included.
+FreeRTOS is a future feasibility consideration, not a supported platform.
 
 Licensed under the [MIT License](LICENSE).

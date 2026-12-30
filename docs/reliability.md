@@ -1,9 +1,7 @@
 # TV-13: Runtime reliability and regression acceptance
 
-This is the verification work package for the rewritten C++23 runtime, not
-a compatibility layer for the Qt-inspired v1 API. It turns the original review
-findings into behavior checks using actual poll/epoll, controlled error
-injection, and injected monotonic time.
+The regression suite verifies runtime contracts using actual poll/epoll,
+controlled error injection, and injected monotonic time.
 
 ## Acceptance matrix
 

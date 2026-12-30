@@ -1,4 +1,4 @@
-# TinyEventLib 2.0 public API guide
+# TinyEventLib public API guide
 
 TinyEventLib is a small Linux C++23 event runtime, not an application or
 object framework. The canonical namespace is `tinyevent`. Include
@@ -123,8 +123,8 @@ an outer loop. Stop is terminal; create a new loop to restart.
 
 The installed `detail/timer_clock.hpp` is required by the timer templates.
 Everything in `tinyevent::detail` is implementation-only, not a supported
-extension or test API. Other detail headers are not installed. The public
-types use standard C++ value/ownership types rather than Qt objects.
+extension or test API. Other detail headers are not installed. Public
+types use standard C++ value and ownership types.
 
 ## Contracts to understand before integrating
 
@@ -190,10 +190,3 @@ rules and operating profiles, read the complete
 [representative integration report](audio-io-integration.md) for evidence
 and caveats. This guide is not a replacement for those contracts.
 
-## Migration from v1
-
-Start from the consumer's actual workloads, rather than reproducing the
-previous Qt object/property/event APIs or custom callable wrappers. See
-[the release checklist](release-checklist.md) for the migration map,
-release gates and intentional omissions. The historical version remains in
-the repository's Git history; V2 has no compatibility layer.
