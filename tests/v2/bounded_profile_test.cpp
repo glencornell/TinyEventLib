@@ -19,7 +19,7 @@ using namespace tinyevent;
 using namespace std::chrono_literals;
 using test::allocation_count;
 
-void check(bool condition, const char* message) {
+auto check(bool condition, const char* message) -> void {
     if (!condition) {
         std::cerr << message << '\n';
         std::exit(EXIT_FAILURE);
@@ -27,18 +27,18 @@ void check(bool condition, const char* message) {
 }
 
 template<typename T>
-T take(result<T> value) {
+auto take(result<T> value) -> T {
     check(value.has_value(), "setup result");
     return std::move(*value);
 }
 
-void no_allocations(std::size_t before, const char* message) {
+auto no_allocations(std::size_t before, const char* message) -> void {
     if constexpr (test::allocation_probe_enabled) {
         check(allocation_count() == before, message);
     }
 }
 
-void verify_probe() {
+auto verify_probe() -> void {
     if constexpr (test::allocation_probe_enabled) {
         auto before = allocation_count();
         // Explicit calls cannot be replaced with stack-only new expressions.
@@ -54,13 +54,13 @@ struct pipe_pair {
     unique_fd read, write;
 };
 
-pipe_pair make_pipe() {
+auto make_pipe() -> pipe_pair {
     int fds[2]{};
     check(::pipe2(fds, O_CLOEXEC | O_NONBLOCK) == 0, "pipe");
     return {take(unique_fd::adopt(fds[0])), take(unique_fd::adopt(fds[1]))};
 }
 
-void mixed_dispatch(backend_kind backend) {
+auto mixed_dispatch(backend_kind backend) -> void {
     auto first = make_pipe();
     auto second = make_pipe();
     // Deterministic timer progression using a real backend in nonblocking
@@ -155,7 +155,7 @@ void mixed_dispatch(backend_kind backend) {
     no_allocations(before, "mixed library-owned dispatch made an allocation");
 }
 
-void signal_dispatch(backend_kind backend) {
+auto signal_dispatch(backend_kind backend) -> void {
     auto loop = take(event_loop::create({.backend = backend, .profile = runtime_profile::bounded}));
     const std::array signals{SIGUSR1};
     auto service = take(signal_service::create(*loop, signals, {.subscription_capacity = 2}));
@@ -182,7 +182,7 @@ void signal_dispatch(backend_kind backend) {
     no_allocations(before, "signal snapshot or shutdown allocated");
 }
 
-void worker_dispatch(backend_kind backend) {
+auto worker_dispatch(backend_kind backend) -> void {
     auto worker = take(event_loop_thread::start(
         {.task_capacity = 1, .backend = backend, .profile = runtime_profile::bounded}));
     auto sender = worker->sender();
@@ -211,8 +211,8 @@ struct reentrant_callable {
         probe();
     }
     ~reentrant_callable() { probe(); }
-    void operator()() const { ++calls; }
-    void probe() const {
+    auto operator()() const -> void { ++calls; }
+    auto probe() const -> void {
         const auto rejected = sender.post({});
         check(!rejected && (rejected.error() == runtime_errc::invalid_argument ||
                             rejected.error() == runtime_errc::stopping ||
@@ -221,7 +221,7 @@ struct reentrant_callable {
     }
 };
 
-void reentrant_queue(backend_kind backend) {
+auto reentrant_queue(backend_kind backend) -> void {
     auto loop = take(event_loop::create({.task_capacity = 1, .backend = backend,
                                          .profile = runtime_profile::bounded}));
     auto sender = loop->sender();
@@ -232,7 +232,7 @@ void reentrant_queue(backend_kind backend) {
           loop->stop().has_value() && calls == 1, "reentrant callable discarded outside lock");
 }
 
-void general_admission() {
+auto general_admission() -> void {
     auto loop = take(event_loop::create());
     check(loop->run_once().has_value(), "general first dispatch");
     auto timer = loop->schedule_after(0ms, [] {});
@@ -247,7 +247,7 @@ void general_admission() {
 }
 } // namespace
 
-int main() {
+auto main() -> int {
     verify_probe();
     general_admission();
     for (auto backend : {backend_kind::poll, backend_kind::epoll}) {

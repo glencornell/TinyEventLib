@@ -27,7 +27,7 @@ check_cxx_source_compiles([=[
 #  error "std::invoke_r is required"
 #endif
 
-int main() {
+auto main() -> int {
     std::expected<int, std::error_code> value{42};
     auto transformed = value.transform([](int n) { return n + 1; });
     std::move_only_function<int()> task{[p = std::make_unique<int>(43)] { return *p; }};

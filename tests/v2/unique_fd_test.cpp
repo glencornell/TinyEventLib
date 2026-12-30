@@ -12,21 +12,21 @@
 
 namespace {
 
-void check(bool condition, const char* message) {
+auto check(bool condition, const char* message) -> void {
     if (!condition) {
         std::cerr << message << '\n';
         std::exit(EXIT_FAILURE);
     }
 }
 
-bool is_closed(int fd) {
+auto is_closed(int fd) -> bool {
     const int flags = ::fcntl(fd, F_GETFD);
     return flags == -1 && errno == EBADF;
 }
 
 } // namespace
 
-int main() {
+auto main() -> int {
     using tinyevent::borrowed_fd;
     using tinyevent::unique_fd;
     using tinyevent::runtime_errc;

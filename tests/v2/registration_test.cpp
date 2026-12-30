@@ -12,7 +12,7 @@
 
 namespace {
 
-void check(bool condition, const char* message) {
+auto check(bool condition, const char* message) -> void {
     if (!condition) {
         std::cerr << message << '\n';
         std::exit(EXIT_FAILURE);
@@ -36,7 +36,7 @@ struct destruction_probe {
 
 } // namespace
 
-int main() {
+auto main() -> int {
     static_assert(!std::is_copy_constructible_v<registration>);
     static_assert(std::is_nothrow_move_constructible_v<registration>);
     static_assert(std::is_nothrow_move_assignable_v<registration>);

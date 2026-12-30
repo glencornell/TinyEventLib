@@ -31,16 +31,16 @@ public:
     ~registration() noexcept;
 
     registration(const registration&) = delete;
-    registration& operator=(const registration&) = delete;
+    auto operator=(const registration&) -> registration& = delete;
     registration(registration&& other) noexcept;
-    registration& operator=(registration&& other) noexcept;
+    auto operator=(registration&& other) noexcept -> registration&;
 
-    [[nodiscard]] registration_id id() const noexcept { return id_; }
-    [[nodiscard]] bool active() const noexcept;
+    [[nodiscard]] auto id() const noexcept -> registration_id { return id_; }
+    [[nodiscard]] auto active() const noexcept -> bool;
 
     // Live explicit cancellation is an owner-thread operation. Expired or
     // previously cancelled handles cancel successfully from any thread.
-    [[nodiscard]] result<void> cancel() noexcept;
+    [[nodiscard]] auto cancel() noexcept -> result<void>;
 
 private:
     template<typename Payload>
@@ -48,7 +48,7 @@ private:
 
     registration(registration_id id,
                  const std::shared_ptr<detail::registration_state>& state) noexcept;
-    void abandon() noexcept;
+    auto abandon() noexcept -> void;
 
     registration_id id_{};
     std::weak_ptr<detail::registration_state> state_;

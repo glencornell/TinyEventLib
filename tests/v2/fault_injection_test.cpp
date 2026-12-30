@@ -22,7 +22,7 @@ namespace fault = tinyevent::test::fault;
 using fault::call;
 using fault::effect;
 
-void check(bool condition, const char* message) {
+auto check(bool condition, const char* message) -> void {
     if (!condition) {
         std::cerr << message << '\n';
         std::exit(EXIT_FAILURE);
@@ -30,30 +30,30 @@ void check(bool condition, const char* message) {
 }
 
 template<typename T>
-T take(result<T> value) {
+auto take(result<T> value) -> T {
     check(value.has_value(), "expected success");
     return std::move(*value);
 }
 
 template<typename T>
-void injected_error(const result<T>& value, std::error_code error, const char* message) {
+auto injected_error(const result<T>& value, std::error_code error, const char* message) -> void {
     check(fault::fired() && !value && value.error() == error, message);
     fault::clear();
 }
 
 struct pipe_pair { unique_fd reader, writer; };
-pipe_pair make_pipe() {
+auto make_pipe() -> pipe_pair {
     int descriptors[2]{};
     check(::pipe2(descriptors, O_CLOEXEC | O_NONBLOCK) == 0, "pipe fixture");
     return {take(unique_fd::adopt(descriptors[0])), take(unique_fd::adopt(descriptors[1]))};
 }
 
-sigset_t current_mask() {
+auto current_mask() -> sigset_t {
     sigset_t mask{};
     check(::pthread_sigmask(SIG_SETMASK, nullptr, &mask) == 0, "read signal mask");
     return mask;
 }
-void same_mask(const sigset_t& expected) {
+auto same_mask(const sigset_t& expected) -> void {
     const auto actual = current_mask();
     for (int signal = 1; signal < NSIG; ++signal) {
         check(::sigismember(&actual, signal) == ::sigismember(&expected, signal),
@@ -61,7 +61,7 @@ void same_mask(const sigset_t& expected) {
     }
 }
 
-void descriptor_errors() {
+auto descriptor_errors() -> void {
     int descriptors[2]{};
     check(::pipe2(descriptors, O_CLOEXEC | O_NONBLOCK) == 0, "raw pipe");
     fault::arm(call::fcntl, EINTR, descriptors[0], F_GETFD);
@@ -81,7 +81,7 @@ void descriptor_errors() {
     check(fault::is_open(descriptors[1]) && ::close(descriptors[1]) == 0, "caller closes raw fd");
 }
 
-void startup_errors() {
+auto startup_errors() -> void {
     fault::reset_observations();
     fault::arm(call::epoll_create1, EMFILE);
     injected_error(event_loop::create({.backend = backend_kind::epoll}),
@@ -114,7 +114,7 @@ void startup_errors() {
           "failed setup closes backend before its borrowed wake descriptor");
 }
 
-void epoll_mutation_errors() {
+auto epoll_mutation_errors() -> void {
     auto pipe = make_pipe();
     auto loop = take(event_loop::create({.registration_capacity = 2, .backend = backend_kind::epoll}));
     const int borrowed = pipe.reader.native_handle();
@@ -168,7 +168,7 @@ struct destructor_check {
     }
 };
 
-void wake_errors(backend_kind backend) {
+auto wake_errors(backend_kind backend) -> void {
     auto loop = take(event_loop::create({.task_capacity = 1, .backend = backend}));
     const auto sender = loop->sender();
     const int wake = fault::event_fd();
@@ -201,7 +201,7 @@ void wake_errors(backend_kind backend) {
           "stop admission stays closed; caller can retry wake");
 }
 
-void wake_read_failure(backend_kind backend, effect behavior) {
+auto wake_read_failure(backend_kind backend, effect behavior) -> void {
     auto pipe = make_pipe();
     auto loop = take(event_loop::create({.backend = backend}));
     const int wake = fault::event_fd();
@@ -226,7 +226,7 @@ void wake_read_failure(backend_kind backend, effect behavior) {
           "exceptional stop discards work and retires registrations");
 }
 
-void signal_setup_errors() {
+auto signal_setup_errors() -> void {
     const auto baseline = current_mask();
     const std::array managed{SIGUSR1};
     auto loop = take(event_loop::create({.registration_capacity = 1, .backend = backend_kind::epoll}));
@@ -265,7 +265,7 @@ void signal_setup_errors() {
     same_mask(baseline);
 }
 
-void signal_read_errors(backend_kind backend, effect behavior) {
+auto signal_read_errors(backend_kind backend, effect behavior) -> void {
     const auto baseline = current_mask();
     const std::array managed{SIGUSR1};
     auto loop = take(event_loop::create({.backend = backend}));
@@ -291,7 +291,7 @@ void signal_read_errors(backend_kind backend, effect behavior) {
 // Sweep every reached allocation site until the first non-failing attempt.
 // Each attempt is isolated; no allocator override is linked under sanitizers.
 template<typename Attempt>
-void sweep_allocations(Attempt&& attempt) {
+auto sweep_allocations(Attempt&& attempt) -> void {
     for (std::size_t index = 0; index < 128; ++index) {
         if (!attempt(index)) {
             check(index != 0, "sweep exercised at least one allocation failure");
@@ -301,7 +301,7 @@ void sweep_allocations(Attempt&& attempt) {
     check(false, "allocation sweep did not reach a successful attempt");
 }
 
-void allocation_failures(backend_kind backend) {
+auto allocation_failures(backend_kind backend) -> void {
     sweep_allocations([&](std::size_t index) {
         fault::reset_observations();
         test::fail_allocation_after(index);
@@ -394,7 +394,7 @@ void allocation_failures(backend_kind backend) {
 #endif
 } // namespace
 
-int main() {
+auto main() -> int {
     descriptor_errors();
     startup_errors();
     epoll_mutation_errors();

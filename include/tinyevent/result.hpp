@@ -25,11 +25,11 @@ enum class runtime_errc {
     deadline_overflow = 12
 };
 
-[[nodiscard]] const std::error_category& runtime_error_category() noexcept;
-[[nodiscard]] std::error_code make_error_code(runtime_errc error) noexcept;
+[[nodiscard]] auto runtime_error_category() noexcept -> const std::error_category&;
+[[nodiscard]] auto make_error_code(runtime_errc error) noexcept -> std::error_code;
 
 // Pass a saved errno value from immediately after a failed syscall.
-[[nodiscard]] inline std::error_code system_error_from_errno(int error) noexcept {
+[[nodiscard]] inline auto system_error_from_errno(int error) noexcept -> std::error_code {
     return {error, std::generic_category()};
 }
 

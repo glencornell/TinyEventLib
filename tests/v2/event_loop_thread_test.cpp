@@ -22,20 +22,20 @@ using namespace std::chrono_literals;
 static_assert(!std::is_copy_constructible_v<event_loop_thread>);
 static_assert(!std::is_move_constructible_v<event_loop_thread>);
 
-void check(bool condition, const char* message) {
+auto check(bool condition, const char* message) -> void {
     if (!condition) {
         std::cerr << message << '\n';
         std::exit(EXIT_FAILURE);
     }
 }
 
-std::unique_ptr<event_loop_thread> start(loop_config config, loop_initializer init = {}) {
+auto start(loop_config config, loop_initializer init = {}) -> std::unique_ptr<event_loop_thread> {
     auto owner = event_loop_thread::start(config, std::move(init));
     check(owner.has_value(), "start worker");
     return std::move(*owner);
 }
 
-void owner_affinity(backend_kind kind) {
+auto owner_affinity(backend_kind kind) -> void {
     const auto controller = std::this_thread::get_id();
     std::thread::id worker_id;
     auto worker = start({.backend = kind}, [&](event_loop& loop) -> result<void> {
@@ -68,7 +68,7 @@ void owner_affinity(backend_kind kind) {
           sender.request_stop().has_value(), "sender outlives owner");
 }
 
-void idle_shutdown(backend_kind kind) {
+auto idle_shutdown(backend_kind kind) -> void {
     // Repeatedly exercise both sides of the wake-before/wake-during-wait race.
     for (int i = 0; i < 20; ++i) {
         auto owner = start({.backend = kind});
@@ -90,7 +90,7 @@ void idle_shutdown(backend_kind kind) {
           "RAII teardown stops and joins");
 }
 
-void failures(backend_kind kind) {
+auto failures(backend_kind kind) -> void {
     auto invalid = event_loop_thread::start({.task_capacity = 0, .backend = kind});
     check(!invalid && invalid.error() == runtime_errc::invalid_argument,
           "invalid loop configuration returned to starter");
@@ -135,7 +135,7 @@ struct owned_setup {
     bool& destroyed;
 };
 
-void initializer_lifetime(backend_kind kind) {
+auto initializer_lifetime(backend_kind kind) -> void {
     bool called = false;
     bool destroyed = false;
     auto owner = start({.backend = kind},
@@ -155,7 +155,7 @@ void initializer_lifetime(backend_kind kind) {
     check(owner->join().has_value() && called && destroyed, "owner teardown precedes join");
 }
 
-void independent_loops(backend_kind kind) {
+auto independent_loops(backend_kind kind) -> void {
     std::thread::id first_id, second_id;
     auto first = start({.backend = kind}, [&](event_loop&) -> result<void> {
         first_id = std::this_thread::get_id();
@@ -186,13 +186,13 @@ void independent_loops(backend_kind kind) {
           && restarted->join().has_value(), "new owner operational");
 }
 
-sigset_t current_mask() {
+auto current_mask() -> sigset_t {
     sigset_t mask{};
     check(::pthread_sigmask(SIG_SETMASK, nullptr, &mask) == 0, "read signal mask");
     return mask;
 }
 
-void signal_coordination(backend_kind kind) {
+auto signal_coordination(backend_kind kind) -> void {
     auto coordinator = event_loop::create({.backend = kind});
     check(coordinator.has_value(), "create coordinating loop");
     const auto baseline = current_mask();
@@ -231,7 +231,7 @@ void signal_coordination(backend_kind kind) {
 }
 } // namespace
 
-int main() {
+auto main() -> int {
     for (auto backend : {backend_kind::poll, backend_kind::epoll}) {
         owner_affinity(backend);
         idle_shutdown(backend);

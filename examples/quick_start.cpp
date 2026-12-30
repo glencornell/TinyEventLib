@@ -9,7 +9,7 @@
 #include <utility>
 
 namespace {
-tv::result<void> run(tv::backend_kind backend) {
+auto run(tv::backend_kind backend) -> tv::result<void> {
     using namespace std::chrono_literals;
 
     int value = 0; // Outlives the event loop and its callbacks.
@@ -49,7 +49,7 @@ tv::result<void> run(tv::backend_kind backend) {
 }
 } // namespace
 
-int main(int argc, char** argv) {
+auto main(int argc, char** argv) -> int {
     const auto name = argc > 1 ? std::string_view{argv[1]} : "poll";
     if (argc > 2 || (name != "poll" && name != "epoll")) {
         std::cerr << "Usage: tinyevent_quick_start [poll|epoll]\n";

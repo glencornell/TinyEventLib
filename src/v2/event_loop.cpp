@@ -44,11 +44,11 @@ struct event_loop::impl {
     bool executing{false};
     bool sealed{false};
 
-    [[nodiscard]] bool on_owner() const noexcept {
+    [[nodiscard]] auto on_owner() const noexcept -> bool {
         return owner == std::this_thread::get_id();
     }
 
-    void finish_stop() noexcept {
+    auto finish_stop() noexcept -> void {
         // A captured object's destructor may try to call back into the loop.
         // Reject any admission or execution before destroying queued tasks.
         if (state == loop_state::stopped) {
@@ -67,7 +67,7 @@ struct event_loop::impl {
         (void)timers.shutdown();
     }
 
-    [[nodiscard]] result<void> admit() const {
+    [[nodiscard]] auto admit() const -> result<void> {
         if (!on_owner()) {
             return std::unexpected(make_error_code(runtime_errc::wrong_thread));
         }
@@ -80,7 +80,7 @@ struct event_loop::impl {
         return {};
     }
 
-    [[nodiscard]] result<void> admit_registration() const {
+    [[nodiscard]] auto admit_registration() const -> result<void> {
         if (auto admitted = admit(); !admitted) {
             return admitted;
         }
@@ -90,7 +90,7 @@ struct event_loop::impl {
         return {};
     }
 
-    [[nodiscard]] result<void> retire() {
+    [[nodiscard]] auto retire() -> result<void> {
         // Cancelled timer entries are removed before calculating a wait deadline.
         for (auto it = deadlines.begin(); it != deadlines.end();) {
             if (!timers.live(it->second)) {
@@ -111,14 +111,14 @@ struct event_loop::impl {
         return {};
     }
 
-    [[nodiscard]] bool keep_running() {
+    [[nodiscard]] auto keep_running() -> bool {
         if (state == loop_state::running && submission->stop_requested()) {
             state = loop_state::stopping;
         }
         return state == loop_state::running;
     }
 
-    [[nodiscard]] result<void> turn(bool nonblocking) {
+    [[nodiscard]] auto turn(bool nonblocking) -> result<void> {
         if (!keep_running()) {
             return {};
         }
@@ -233,7 +233,7 @@ event_loop::~event_loop() noexcept {
     data_->finish_stop();
 }
 
-result<std::unique_ptr<event_loop>> event_loop::create(loop_config config) {
+auto event_loop::create(loop_config config) -> result<std::unique_ptr<event_loop>> {
     try {
         result<std::unique_ptr<detail::wait_backend>> backend =
             std::unexpected(make_error_code(runtime_errc::invalid_argument));
@@ -253,9 +253,9 @@ result<std::unique_ptr<event_loop>> event_loop::create(loop_config config) {
     }
 }
 
-result<std::unique_ptr<event_loop>> event_loop::create_with_backend(
+auto event_loop::create_with_backend(
     loop_config config, std::unique_ptr<detail::wait_backend> backend,
-    detail::clock_source clock) {
+    detail::clock_source clock) -> result<std::unique_ptr<event_loop>> {
     if (!backend || !clock || config.task_capacity == 0 || config.tasks_per_turn == 0 ||
         config.registration_capacity == 0 || config.readiness_per_turn == 0 ||
         config.timers_per_turn == 0 ||
@@ -291,26 +291,26 @@ result<std::unique_ptr<event_loop>> event_loop::create_with_backend(
     }
 }
 
-result<loop_state> event_loop::state() const noexcept {
+auto event_loop::state() const noexcept -> result<loop_state> {
     if (!data_->on_owner()) {
         return std::unexpected(make_error_code(runtime_errc::wrong_thread));
     }
     return data_->state;
 }
 
-result<void> event_loop::post(task work) {
+auto event_loop::post(task work) -> result<void> {
     if (auto admitted = data_->admit(); !admitted) {
         return admitted;
     }
     return sender().post(std::move(work));
 }
 
-submission_handle event_loop::sender() const noexcept {
+auto event_loop::sender() const noexcept -> submission_handle {
     return submission_handle{data_->submission};
 }
 
-result<registration> event_loop::watch(
-    borrowed_fd fd, io_events interest, io_callback callback) {
+auto event_loop::watch(
+    borrowed_fd fd, io_events interest, io_callback callback) -> result<registration> {
     if (auto admitted = data_->admit_registration(); !admitted) {
         return std::unexpected(admitted.error());
     }
@@ -327,8 +327,9 @@ result<registration> event_loop::watch(
     }
 }
 
-result<registration> detail::event_loop_access::watch_internal(
-    event_loop& loop, borrowed_fd fd, io_events interest, ready_callback callback) {
+auto detail::event_loop_access::watch_internal(
+    event_loop& loop, borrowed_fd fd, io_events interest, ready_callback callback)
+    -> result<registration> {
     auto& data = *loop.data_;
     if (auto admitted = data.admit_registration(); !admitted) {
         return std::unexpected(admitted.error());
@@ -349,7 +350,7 @@ result<registration> detail::event_loop_access::watch_internal(
     return registered;
 }
 
-result<void> event_loop::unwatch(registration& handle) {
+auto event_loop::unwatch(registration& handle) -> result<void> {
     // Detachment is cleanup, not admission. Allow it during stopping before
     // the owner shuts down the backend.
     if (!data_->on_owner()) {
@@ -368,7 +369,7 @@ result<void> event_loop::unwatch(registration& handle) {
     return handle.cancel();
 }
 
-result<void> event_loop::update_watch(const registration& handle, io_events interest) {
+auto event_loop::update_watch(const registration& handle, io_events interest) -> result<void> {
     if (auto admitted = data_->admit(); !admitted) {
         return admitted;
     }
@@ -390,15 +391,15 @@ result<void> event_loop::update_watch(const registration& handle, io_events inte
     return {};
 }
 
-result<void> event_loop::run() {
+auto event_loop::run() -> result<void> {
     return execute(false);
 }
 
-result<void> event_loop::run_once() {
+auto event_loop::run_once() -> result<void> {
     return execute(true);
 }
 
-result<void> event_loop::execute(bool single_turn) {
+auto event_loop::execute(bool single_turn) -> result<void> {
     if (!data_->on_owner()) {
         return std::unexpected(make_error_code(runtime_errc::wrong_thread));
     }
@@ -437,7 +438,7 @@ result<void> event_loop::execute(bool single_turn) {
     return outcome;
 }
 
-result<void> event_loop::stop() {
+auto event_loop::stop() -> result<void> {
     if (!data_->on_owner()) {
         return std::unexpected(make_error_code(runtime_errc::wrong_thread));
     }
@@ -456,20 +457,20 @@ result<void> event_loop::stop() {
     return {};
 }
 
-result<void> detail::event_loop_access::registration_admission(event_loop& loop) {
+auto detail::event_loop_access::registration_admission(event_loop& loop) -> result<void> {
     return loop.data_->admit_registration();
 }
 
-bool detail::event_loop_access::bounded(event_loop& loop) {
+auto detail::event_loop_access::bounded(event_loop& loop) -> bool {
     return loop.data_->config.profile == runtime_profile::bounded;
 }
 
-bool detail::event_loop_access::running(event_loop& loop) {
+auto detail::event_loop_access::running(event_loop& loop) -> bool {
     return loop.data_->keep_running();
 }
 
-result<registration> detail::event_loop_access::register_ready(
-    event_loop& loop, io_callback callback) {
+auto detail::event_loop_access::register_ready(
+    event_loop& loop, io_callback callback) -> result<registration> {
     auto& data = *loop.data_;
     if (auto admitted = data.admit_registration(); !admitted) {
         return std::unexpected(admitted.error());
@@ -487,12 +488,13 @@ result<registration> detail::event_loop_access::register_ready(
     }
 }
 
-result<registration> event_loop::schedule_at(clock_type::time_point deadline, task callback) {
+auto event_loop::schedule_at(clock_type::time_point deadline, task callback)
+    -> result<registration> {
     return schedule_timer(deadline, {}, std::move(callback));
 }
 
-result<registration> event_loop::schedule_relative(
-    clock_type::duration delay, bool periodic, task callback) {
+auto event_loop::schedule_relative(
+    clock_type::duration delay, bool periodic, task callback) -> result<registration> {
     if (auto admitted = data_->admit_registration(); !admitted) {
         return std::unexpected(admitted.error());
     }
@@ -507,8 +509,9 @@ result<registration> event_loop::schedule_relative(
                           std::move(callback));
 }
 
-result<registration> event_loop::schedule_timer(
-    clock_type::time_point deadline, std::optional<clock_type::duration> period, task callback) {
+auto event_loop::schedule_timer(
+    clock_type::time_point deadline, std::optional<clock_type::duration> period, task callback)
+    -> result<registration> {
     if (auto admitted = data_->admit_registration(); !admitted) {
         return std::unexpected(admitted.error());
     }

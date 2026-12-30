@@ -17,24 +17,25 @@ using loop_initializer = std::move_only_function<result<void>(event_loop&)>;
 // of sender() to producers; never expose the worker's event_loop reference.
 class event_loop_thread final {
 public:
-    [[nodiscard]] static result<std::unique_ptr<event_loop_thread>> start(
-        loop_config config = {}, loop_initializer initialize = {});
+    [[nodiscard]] static auto start(
+        loop_config config = {}, loop_initializer initialize = {})
+        -> result<std::unique_ptr<event_loop_thread>>;
     ~event_loop_thread() noexcept;
 
     event_loop_thread(const event_loop_thread&) = delete;
-    event_loop_thread& operator=(const event_loop_thread&) = delete;
+    auto operator=(const event_loop_thread&) -> event_loop_thread& = delete;
     event_loop_thread(event_loop_thread&&) = delete;
-    event_loop_thread& operator=(event_loop_thread&&) = delete;
+    auto operator=(event_loop_thread&&) -> event_loop_thread& = delete;
 
-    [[nodiscard]] submission_handle sender() const noexcept;
+    [[nodiscard]] auto sender() const noexcept -> submission_handle;
 
     // Terminal cooperative stop. Only the starting/controller thread may
     // call this member; worker/producer threads use sender().request_stop().
-    [[nodiscard]] result<void> request_stop();
+    [[nodiscard]] auto request_stop() -> result<void>;
 
     // Waits for completion and returns the worker's run result. Does not
     // implicitly request stop. Repeated joins return the same result.
-    [[nodiscard]] result<void> join();
+    [[nodiscard]] auto join() -> result<void>;
 
 private:
     struct impl;

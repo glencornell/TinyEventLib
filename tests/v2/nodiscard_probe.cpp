@@ -25,9 +25,9 @@
 #error Unknown test expression
 #endif
 
-void probe(tinyevent::event_loop& loop, tinyevent::submission_handle& sender,
+auto probe(tinyevent::event_loop& loop, tinyevent::submission_handle& sender,
            tinyevent::registration& registration, tinyevent::unique_fd& fd,
-           tinyevent::event_loop_thread& worker, tinyevent::signal_service& service) {
+           tinyevent::event_loop_thread& worker, tinyevent::signal_service& service) -> void {
     // Suppress parameter warnings independently of the chosen expression.
     (void)loop;
     (void)sender;

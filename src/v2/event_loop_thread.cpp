@@ -15,7 +15,7 @@ namespace {
 using startup_promise = std::promise<result<submission_handle>>;
 using completion_promise = std::promise<result<void>>;
 
-[[nodiscard]] result<void> initialize_loop(loop_initializer& initialize, event_loop& loop) {
+[[nodiscard]] auto initialize_loop(loop_initializer& initialize, event_loop& loop) -> result<void> {
     if (!initialize) {
         return {};
     }
@@ -28,8 +28,8 @@ using completion_promise = std::promise<result<void>>;
     }
 }
 
-void run_worker(std::stop_token token, loop_config config, loop_initializer& initialize,
-                startup_promise& startup, completion_promise& completion) noexcept {
+auto run_worker(std::stop_token token, loop_config config, loop_initializer& initialize,
+                startup_promise& startup, completion_promise& completion) noexcept -> void {
     bool published = false;
     result<void> outcome;
     try {
@@ -109,8 +109,8 @@ event_loop_thread::~event_loop_thread() noexcept {
     // impl's jthread requests stop; wake_on_stop bridges it to eventfd.
 }
 
-result<std::unique_ptr<event_loop_thread>> event_loop_thread::start(
-    loop_config config, loop_initializer initialize) {
+auto event_loop_thread::start(
+    loop_config config, loop_initializer initialize) -> result<std::unique_ptr<event_loop_thread>> {
     try {
         auto owner = std::unique_ptr<event_loop_thread>(
             new event_loop_thread(std::make_unique<impl>()));
@@ -141,11 +141,11 @@ result<std::unique_ptr<event_loop_thread>> event_loop_thread::start(
     }
 }
 
-submission_handle event_loop_thread::sender() const noexcept {
+auto event_loop_thread::sender() const noexcept -> submission_handle {
     return data_->sender;
 }
 
-result<void> event_loop_thread::request_stop() {
+auto event_loop_thread::request_stop() -> result<void> {
     if (std::this_thread::get_id() != data_->controller) {
         return std::unexpected(make_error_code(runtime_errc::wrong_thread));
     }
@@ -156,7 +156,7 @@ result<void> event_loop_thread::request_stop() {
     return requested;
 }
 
-result<void> event_loop_thread::join() {
+auto event_loop_thread::join() -> result<void> {
     if (std::this_thread::get_id() != data_->controller) {
         return std::unexpected(make_error_code(runtime_errc::wrong_thread));
     }

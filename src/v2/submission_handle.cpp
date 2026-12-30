@@ -11,7 +11,7 @@
 namespace tinyevent {
 namespace detail {
 
-result<std::shared_ptr<submission_state>> submission_state::create(std::size_t capacity) {
+auto submission_state::create(std::size_t capacity) -> result<std::shared_ptr<submission_state>> {
     if (capacity == 0) {
         return std::unexpected(make_error_code(runtime_errc::invalid_argument));
     }
@@ -34,7 +34,7 @@ result<std::shared_ptr<submission_state>> submission_state::create(std::size_t c
     }
 }
 
-result<void> submission_state::notify_locked() noexcept {
+auto submission_state::notify_locked() noexcept -> result<void> {
     const std::uint64_t increment = 1;
     ssize_t bytes;
     do {
@@ -53,7 +53,7 @@ result<void> submission_state::notify_locked() noexcept {
     return {};
 }
 
-void submission_state::recycle(std::list<task>& slot) {
+auto submission_state::recycle(std::list<task>& slot) -> void {
     // User-defined move/destruction can re-enter the sender. Do not execute
     // either while holding mutex_. A node is leased until recycled.
     slot.front() = nullptr;
@@ -63,7 +63,7 @@ void submission_state::recycle(std::list<task>& slot) {
     }
 }
 
-result<void> submission_state::post(task work) {
+auto submission_state::post(task work) -> result<void> {
     std::list<task> slot;
     {
         const std::lock_guard lock{mutex_};
@@ -109,7 +109,7 @@ result<void> submission_state::post(task work) {
     return outcome;
 }
 
-result<void> submission_state::request_stop() {
+auto submission_state::request_stop() -> result<void> {
     const std::lock_guard lock{mutex_};
     if (closed_) {
         return {};
@@ -118,17 +118,17 @@ result<void> submission_state::request_stop() {
     return notify_locked();
 }
 
-bool submission_state::stop_requested() const {
+auto submission_state::stop_requested() const -> bool {
     const std::lock_guard lock{mutex_};
     return stopping_;
 }
 
-std::size_t submission_state::pending() const {
+auto submission_state::pending() const -> std::size_t {
     const std::lock_guard lock{mutex_};
     return queue_.size();
 }
 
-task submission_state::claim() {
+auto submission_state::claim() -> task {
     std::list<task> slot;
     {
         const std::lock_guard lock{mutex_};
@@ -142,7 +142,7 @@ task submission_state::claim() {
     return work;
 }
 
-result<void> submission_state::drain_wake() {
+auto submission_state::drain_wake() -> result<void> {
     const std::lock_guard lock{mutex_};
     std::uint64_t counter{};
     ssize_t bytes;
@@ -162,12 +162,12 @@ result<void> submission_state::drain_wake() {
     return {};
 }
 
-void submission_state::begin_stop() {
+auto submission_state::begin_stop() -> void {
     const std::lock_guard lock{mutex_};
     stopping_ = true;
 }
 
-void submission_state::close() noexcept {
+auto submission_state::close() noexcept -> void {
     // Splice without allocating and destroy captures outside synchronization.
     std::list<task> discarded;
     {
@@ -182,7 +182,7 @@ void submission_state::close() noexcept {
 
 } // namespace detail
 
-result<void> submission_handle::post(task work) const {
+auto submission_handle::post(task work) const -> result<void> {
     if (auto state = state_.lock()) {
         try {
             return state->post(std::move(work));
@@ -193,7 +193,7 @@ result<void> submission_handle::post(task work) const {
     return std::unexpected(make_error_code(runtime_errc::stopped));
 }
 
-result<void> submission_handle::request_stop() const {
+auto submission_handle::request_stop() const -> result<void> {
     if (auto state = state_.lock()) {
         try {
             return state->request_stop();

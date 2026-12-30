@@ -9,7 +9,7 @@
 namespace {
 using namespace tinyevent;
 
-void check(bool condition, const char* message) {
+auto check(bool condition, const char* message) -> void {
     if (!condition) {
         std::cerr << message << '\n';
         std::exit(EXIT_FAILURE);
@@ -19,7 +19,7 @@ void check(bool condition, const char* message) {
 enum class behavior { interrupt_then_real, interrupt, error };
 behavior mode = behavior::interrupt_then_real;
 int calls = 0;
-int injected_wait(int fd, epoll_event* events, int count, int timeout) {
+auto injected_wait(int fd, epoll_event* events, int count, int timeout) -> int {
     ++calls;
     if (mode == behavior::error) {
         errno = EIO;
@@ -33,7 +33,7 @@ int injected_wait(int fd, epoll_event* events, int count, int timeout) {
 }
 } // namespace
 
-int main() {
+auto main() -> int {
     auto backend = detail::make_epoll_backend(&injected_wait);
     check(backend.has_value(), "epoll create");
     int fds[2]{};
