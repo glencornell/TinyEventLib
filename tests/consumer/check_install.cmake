@@ -104,15 +104,6 @@ run("${CMAKE_COMMAND}" --build "${root}/installed-consumer" --config "${CONFIG}"
 run("${CMAKE_CTEST_COMMAND}" --test-dir "${root}/installed-consumer"
     -C "${CONFIG}" --output-on-failure)
 
-# Build the actual installed example sources using only the relocated package.
-run("${CMAKE_COMMAND}" -S "${prefix}/share/doc/TinyEventLib/examples" -B "${root}/installed-examples"
-    "-DCMAKE_CXX_COMPILER=${CXX}" "-DCMAKE_CXX_FLAGS=${CXX_FLAGS}"
-    "-DCMAKE_BUILD_TYPE=${CONFIG}" "-DCMAKE_PREFIX_PATH=${prefix}"
-    "-DTinyEventLib_DIR=${prefix}/lib/cmake/TinyEventLib" "-DBUILD_TESTING=ON")
-run("${CMAKE_COMMAND}" --build "${root}/installed-examples" --config "${CONFIG}" --parallel 2)
-run("${CMAKE_CTEST_COMMAND}" --test-dir "${root}/installed-examples"
-    -C "${CONFIG}" --output-on-failure)
-
 # Repeat with a source-embedded consumer and no install/test/example options.
 run("${CMAKE_COMMAND}" -S "${consumer_source}" -B "${root}/embedded-consumer"
     "-DCMAKE_CXX_COMPILER=${CXX}" "-DCMAKE_CXX_FLAGS=${CXX_FLAGS}"

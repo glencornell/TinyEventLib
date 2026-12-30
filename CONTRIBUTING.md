@@ -1,79 +1,50 @@
-# Contributing to TinyEventLib
+# Contributing
 
-Read the [architecture](docs/architecture.md), [API contracts](docs/contracts.md)
-and [coding standard](docs/coding-standard.md) before changing runtime behavior.
-Keep the public surface small; use the issue tracker to discuss new scope or
-changes to guarantees before implementation.
+Read [architecture](docs/architecture.md), [contracts](docs/contracts.md)
+and the [coding standard](docs/coding-standard.md). Work in a source
+checkout; discuss public API or scope changes in an issue before coding.
 
-## Develop and validate
-
-Use a Linux source checkout, CMake 3.25+, GCC 14/libstdc++ 14 or
-Clang 19/libstdc++ 14.
+## Build and validate
 
 ```sh
-cmake -S . -B build-debug -DCMAKE_CXX_COMPILER=g++-14 \
-  -DCMAKE_BUILD_TYPE=Debug -DTINYEVENT_WARNINGS_AS_ERRORS=ON
-cmake --build build-debug --parallel
-ctest --test-dir build-debug --output-on-failure
-```
-
-Repeat in a fresh build directory for Release. For Clang 19 on CI's x86-64
-Ubuntu toolchain, use `-DCMAKE_CXX_COMPILER=clang++-19` and
-`-DCMAKE_CXX_FLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14`;
-adjust the GCC installation path for your system.
-
-Run separate instrumented builds (never combine these options):
-
-```sh
-cmake -S . -B build-asan -DCMAKE_CXX_COMPILER=g++-14 \
+cmake -S . -B build-test -DCMAKE_CXX_COMPILER=g++-14 \
   -DCMAKE_BUILD_TYPE=Debug -DTINYEVENT_WARNINGS_AS_ERRORS=ON \
-  -DTINYEVENT_ENABLE_SANITIZERS=ON -DTINYEVENT_INSTALL=OFF
-cmake --build build-asan --parallel
-ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
-  ctest --test-dir build-asan --output-on-failure
+  -DTINYEVENT_BUILD_TESTS=ON -DTINYEVENT_BUILD_EXAMPLES=OFF
+cmake --build build-test --parallel
+ctest --test-dir build-test --output-on-failure --no-tests=error
+bash tools/check-style.sh
+python3 tools/check-docs.py
 ```
 
-For TSan, use a new build with Clang 19, the GCC installation flag above,
-`TINYEVENT_ENABLE_THREAD_SANITIZER=ON`, `TINYEVENT_INSTALL=OFF` and
-`TSAN_OPTIONS=halt_on_error=1` when running CTest.
+Use fresh build directories for other profiles. CI exercises GCC 14 and
+Clang 19/libstdc++ 14, Debug/Release, ASan/UBSan/LSan and Clang TSan;
+Clang-Tidy 19 checks first-party code. For Clang on the CI x86-64 toolchain,
+use `-DCMAKE_CXX_COMPILER=clang++-19` and
+`-DCMAKE_CXX_FLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14`.
 
-Install Clang-Tidy 19 and run `bash tools/check-style.sh` to enforce
-trailing return types. After editing documentation, run
-`python3 tools/check-docs.py` from the checkout. CI checks both.
+- ASan/UBSan: `TINYEVENT_ENABLE_SANITIZERS=ON` and
+  `TINYEVENT_INSTALL=OFF`; set
+  `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1` and `UBSAN_OPTIONS=halt_on_error=1`.
+- TSan: separate Clang build with `TINYEVENT_ENABLE_THREAD_SANITIZER=ON`,
+  `TINYEVENT_INSTALL=OFF`, `TSAN_OPTIONS=halt_on_error=1`.
+- Packaging: clean static/shared Release builds with
+  `TINYEVENT_BUILD_TESTS=OFF`, `TINYEVENT_BUILD_EXAMPLES=OFF`,
+  `TINYEVENT_INSTALL=ON` and `CMAKE_INSTALL_LIBDIR=lib`
+  (shared: `BUILD_SHARED_LIBS=ON`). Run
+  `cmake "-DBUILD_DIR=$PWD/build-package" "-DSOURCE_DIR=$PWD" -DCXX=g++-14 -DSHARED=OFF -P tests/consumer/check_install.cmake`
+  (adjust build directory, compiler, flags and linkage).
+- Examples are opt-in, independent programs. Build with
+  `TINYEVENT_BUILD_EXAMPLES=ON`; run manually. Never register them as tests.
 
-For packaging or public header changes, run the independent consumer
-and installed examples check from a library-only Release build:
+## Submit changes
 
-```sh
-cmake -S . -B build-package -DCMAKE_CXX_COMPILER=g++-14 \
-  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib \
-  -DTINYEVENT_INSTALL=ON -DTINYEVENT_BUILD_TESTS=OFF
-cmake --build build-package --parallel
-cmake "-DBUILD_DIR=$PWD/build-package" "-DSOURCE_DIR=$PWD" \
-  -DCXX=g++-14 -DSHARED=OFF -P tests/consumer/check_install.cmake
-```
+Add focused regression tests in `tests/`; exercise poll and epoll where
+applicable, including failure paths and synchronized races. Use injected
+clocks instead of sleep-based correctness. Keep implementation details
+private; update relevant public contracts and examples in the same change.
+Include verification results and limitations in the PR.
 
-Repeat with a separate shared-library build (`BUILD_SHARED_LIBS=ON`,
-`SHARED=ON`). See the [release checklist](docs/release-checklist.md) for the
-complete matrix.
-
-## Make a change
-
-1. Branch from the active integration branch. Link the issue and explain the
-   intended behavior, constraints and tests.
-2. Follow the [coding standard](docs/coding-standard.md): C++23, explicit
-   trailing return types, lower_snake_case, checked results, RAII, four-space
-   indentation and consistent local formatting. Keep unrelated edits separate.
-3. Add focused regression tests for new or changed behavior. Exercise both
-   backends for shared semantics, setup/teardown and failure paths for resource
-   changes, and synchronized cross-thread tests for concurrency. Prefer virtual
-   clocks and explicit synchronization over sleep-based correctness assertions.
-4. Update affected public-header comments, contracts, architecture and examples
-   in the same change. Explain new limitations; do not inflate performance or
-   platform claims.
-5. Open a focused PR with verification commands/results, gaps, and design
-   trade-offs. Review against the contracts; require passing relevant CI and
-   maintainer approval before a release or default-branch integration.
-
-No generated build artifacts or consumer-specific application code belong in
-the library. Keep developer options private to project targets.
+Before default-branch integration or release, require all blocking issues
+resolved, green CI on the exact candidate (including installed and embedded
+consumers, examples compilation and documentation links), and maintainer
+approval. Do not publish releases from version metadata alone.

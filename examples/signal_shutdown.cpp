@@ -3,57 +3,38 @@
 #include <tinyevent/tv.hpp>
 
 #include <array>
-#include <cerrno>
 #include <csignal>
 #include <cstdlib>
 #include <iostream>
-#include <pthread.h>
 #include <string_view>
-#include <unistd.h>
 #include <utility>
 
 namespace {
 auto run(tv::backend_kind backend) -> tv::result<void> {
-    // This short-lived demonstration intentionally keeps SIGUSR1 blocked
-    // until process exit. If delivery fails, restoring the service's prior
-    // mask cannot release our pending self-signal to its default action.
-    // Real applications coordinate the mask and quiesce producers at shutdown.
-    sigset_t blocked{};
-    if (::sigemptyset(&blocked) == -1 || ::sigaddset(&blocked, SIGUSR1) == -1) {
-        return std::unexpected(tv::system_error_from_errno(errno));
-    }
-    if (const int error = ::pthread_sigmask(SIG_BLOCK, &blocked, nullptr); error != 0) {
-        return std::unexpected(tv::system_error_from_errno(error));
-    }
-
-    bool delivered = false;
-    tv::result<void> stopped;
     auto created = tv::event_loop::create({.backend = backend});
     if (!created) {
         return std::unexpected(created.error());
     }
     auto loop = std::move(*created);
-    const std::array managed{SIGUSR1};
-    // Create the coordinator on the loop owner before creating any workers.
+    const std::array managed{SIGINT, SIGTERM};
     auto signals = tv::signal_service::create(*loop, managed);
     if (!signals) {
         return std::unexpected(signals.error());
     }
-    auto subscription = (*signals)->subscribe(SIGUSR1, [&](int signal) {
-        delivered = signal == SIGUSR1;
-        stopped = loop->stop();
-    });
-    if (!subscription) {
-        return std::unexpected(subscription.error());
+    tv::result<void> stopped;
+    auto on_signal = [&](int) { stopped = loop->stop(); };
+    auto interrupt = (*signals)->subscribe(SIGINT, on_signal);
+    auto terminate = (*signals)->subscribe(SIGTERM, on_signal);
+    if (!interrupt) {
+        return std::unexpected(interrupt.error());
+    }
+    if (!terminate) {
+        return std::unexpected(terminate.error());
     }
 
-    // A single self-signal makes this example noninteractive and repeatable.
-    if (::kill(::getpid(), SIGUSR1) == -1) {
-        return std::unexpected(tv::system_error_from_errno(errno));
-    }
+    std::cout << "Waiting for Ctrl-C or SIGTERM" << std::endl;
     const auto dispatched = loop->run();
-    // No worker or signal producer remains. Close on the owner, outside
-    // dispatch and while the referenced loop still exists.
+    // Single-threaded demo: no worker remains to join before mask restoration.
     const auto closed = (*signals)->close();
     if (!closed) {
         return closed;
@@ -64,10 +45,7 @@ auto run(tv::backend_kind backend) -> tv::result<void> {
     if (!stopped) {
         return stopped;
     }
-    if (!delivered || subscription->active()) {
-        return std::unexpected(tv::make_error_code(tv::runtime_errc::invalid_state));
-    }
-    std::cout << "SIGUSR1 received; loop stopped and signal service closed\n";
+    std::cout << "Stopped\n";
     return {};
 }
 } // namespace

@@ -72,7 +72,7 @@ jobs:
             -DCMAKE_CXX_FLAGS="$flags" \
             -DCMAKE_BUILD_TYPE="$build_type" \
             -DTINYEVENT_BUILD_TESTS=ON \
-            -DTINYEVENT_BUILD_EXAMPLES=ON \
+            -DTINYEVENT_BUILD_EXAMPLES=OFF \
             -DTINYEVENT_BUILD_BENCHMARKS="$benchmarks" \
             -DTINYEVENT_WARNINGS_AS_ERRORS=ON \
             -DTINYEVENT_ENABLE_SANITIZERS="$sanitizers" \
@@ -151,3 +151,41 @@ jobs:
           cmake -S . -B package-build -DTINYEVENT_BUILD_TESTS=ON
           cmake --build package-build --parallel 2
           ctest --test-dir package-build --output-on-failure
+
+
+  examples:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [gcc-14, clang-19]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14 cmake
+          if [ "${{ matrix.toolchain }}" = "clang-19" ]; then
+            sudo apt-get install -y clang-19
+          fi
+      - name: Build examples from source and installed package
+        shell: bash
+        run: |
+          compiler=g++-14
+          flags=""
+          if [ "${{ matrix.toolchain }}" = "clang-19" ]; then
+            compiler=clang++-19
+            flags="--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14"
+          fi
+          cmake -S . -B example-build \
+            -DCMAKE_CXX_COMPILER="$compiler" -DCMAKE_CXX_FLAGS="$flags" \
+            -DTINYEVENT_BUILD_TESTS=OFF -DTINYEVENT_BUILD_EXAMPLES=ON \
+            -DTINYEVENT_INSTALL=ON -DTINYEVENT_WARNINGS_AS_ERRORS=ON
+          cmake --build example-build --parallel 2
+          cmake --install example-build --prefix "$PWD/example-prefix"
+          cmake -S example-prefix/share/doc/TinyEventLib/examples -B installed-examples \
+            -DCMAKE_CXX_COMPILER="$compiler" -DCMAKE_CXX_FLAGS="$flags" \
+            -DCMAKE_PREFIX_PATH="$PWD/example-prefix"
+          cmake --build installed-examples --parallel 2

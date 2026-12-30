@@ -111,7 +111,7 @@ if(TINYEVENT_INSTALL)
         examples/CMakeLists.txt examples/README.md
         examples/quick_start.cpp examples/periodic_timer.cpp
         examples/descriptor_watch.cpp examples/signal_shutdown.cpp
-        examples/worker_submission.cpp examples/audio_io_pilot.cpp
+        examples/worker_submission.cpp examples/echo_server.cpp
         DESTINATION "${CMAKE_INSTALL_DOCDIR}/examples")
     unset(_tinyevent_package_dir)
 endif()
@@ -137,6 +137,6 @@ if(TINYEVENT_BUILD_BENCHMARKS)
 endif()
 
 option(TINYEVENT_BUILD_EXAMPLES "Build standalone runtime examples" OFF)
-if(TINYEVENT_BUILD_EXAMPLES OR TINYEVENT_BUILD_TESTS)
+if(TINYEVENT_BUILD_EXAMPLES)
     add_subdirectory(examples)
 endif()
