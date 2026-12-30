@@ -77,7 +77,7 @@ loop. A minimal variant:
 #include <chrono>
 #include <utility>
 
-tv::result<void> run() {
+auto run() -> tv::result<void> {
     using namespace std::chrono_literals;
     tv::result<void> stopped;
     auto created = tv::event_loop::create({

@@ -38,6 +38,7 @@ Use the issue tracker and successful CI run **on the candidate revision**
 as evidence (do not infer approval from a prior green revision).
 
 - [ ] All TV-01…TV-15 issues accepted, with their evidence and limitations.
+- [ ] [V2 coding standard](coding-standard.md) and Clang-Tidy style gate pass.
 - [ ] GCC 14/libstdc++ 14 and Clang 19/libstdc++ 14: Debug and Release,
   warnings-as-errors, full poll/epoll conformance, public-header and
   nodiscard checks, deterministic reliability/failure regression tests.
