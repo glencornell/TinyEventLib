@@ -1,0 +1,191 @@
+name: TinyEventLib CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  coding-style:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check documentation links
+        run: python3 tools/check-docs.py
+      - name: Install lint toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14 clang-19 clang-tidy-19 cmake
+      - name: Check first-party coding style
+        run: bash tools/check-style.sh
+
+  build-test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [gcc-14, clang-19]
+        profile: [Debug, Release, Sanitizers]
+        include:
+          - toolchain: clang-19
+            profile: ThreadSanitizer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14 cmake
+          if [ "${{ matrix.toolchain }}" = "clang-19" ]; then
+            sudo apt-get install -y clang-19
+          fi
+      - name: Configure
+        shell: bash
+        run: |
+          compiler=g++-14
+          flags=""
+          if [ "${{ matrix.toolchain }}" = "clang-19" ]; then
+            compiler=clang++-19
+            flags="--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14"
+          fi
+          build_type="${{ matrix.profile }}"
+          sanitizers=OFF
+          thread_sanitizer=OFF
+          benchmarks=OFF
+          if [ "$build_type" = Release ]; then benchmarks=ON; fi
+          if [ "$build_type" = Sanitizers ]; then
+            build_type=Debug
+            sanitizers=ON
+          elif [ "$build_type" = ThreadSanitizer ]; then
+            build_type=Debug
+            thread_sanitizer=ON
+          fi
+          "$compiler" --version
+          cmake -S . -B build \
+            -DCMAKE_CXX_COMPILER="$compiler" \
+            -DCMAKE_CXX_FLAGS="$flags" \
+            -DCMAKE_BUILD_TYPE="$build_type" \
+            -DTINYEVENT_BUILD_TESTS=ON \
+            -DTINYEVENT_BUILD_EXAMPLES=OFF \
+            -DTINYEVENT_BUILD_BENCHMARKS="$benchmarks" \
+            -DTINYEVENT_WARNINGS_AS_ERRORS=ON \
+            -DTINYEVENT_ENABLE_SANITIZERS="$sanitizers" \
+            -DTINYEVENT_ENABLE_THREAD_SANITIZER="$thread_sanitizer"
+      - name: Build
+        run: cmake --build build --parallel 2
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+          LSAN_OPTIONS: exitcode=23
+          TSAN_OPTIONS: halt_on_error=1
+        run: ctest --test-dir build --output-on-failure
+      - name: Benchmark (informational)
+        if: matrix.profile == 'Release'
+        run: ./build/tinyevent_runtime_benchmark
+
+  package-test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [gcc-14, clang-19]
+        linkage: [static, shared]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14 cmake
+          if [ "${{ matrix.toolchain }}" = "clang-19" ]; then
+            sudo apt-get install -y clang-19
+          fi
+      - name: Build library only
+        shell: bash
+        run: |
+          compiler=g++-14
+          flags=""
+          shared=OFF
+          if [ "${{ matrix.toolchain }}" = "clang-19" ]; then
+            compiler=clang++-19
+            flags="--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14"
+          fi
+          if [ "${{ matrix.linkage }}" = shared ]; then shared=ON; fi
+          cmake -S . -B package-build \
+            -DCMAKE_CXX_COMPILER="$compiler" \
+            -DCMAKE_CXX_FLAGS="$flags" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS="$shared" \
+            -DCMAKE_INSTALL_LIBDIR=lib \
+            -DTINYEVENT_INSTALL=ON \
+            -DTINYEVENT_BUILD_TESTS=OFF \
+            -DTINYEVENT_BUILD_EXAMPLES=OFF \
+            -DTINYEVENT_BUILD_BENCHMARKS=OFF \
+            -DTINYEVENT_WARNINGS_AS_ERRORS=ON
+          cmake --build package-build --parallel 2
+      - name: Relocate package and build independent consumers
+        shell: bash
+        run: |
+          compiler=g++-14
+          flags=""
+          shared=OFF
+          if [ "${{ matrix.toolchain }}" = "clang-19" ]; then
+            compiler=clang++-19
+            flags="--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14"
+          fi
+          if [ "${{ matrix.linkage }}" = shared ]; then shared=ON; fi
+          cmake "-DBUILD_DIR=$PWD/package-build" "-DSOURCE_DIR=$PWD" \
+            "-DCXX=$compiler" "-DCXX_FLAGS=$flags" "-DSHARED=$shared" \
+            -P tests/consumer/check_install.cmake
+      - name: Shared-library conformance
+        if: matrix.linkage == 'shared'
+        run: |
+          cmake -S . -B package-build -DTINYEVENT_BUILD_TESTS=ON
+          cmake --build package-build --parallel 2
+          ctest --test-dir package-build --output-on-failure
+
+
+  examples:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [gcc-14, clang-19]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14 cmake
+          if [ "${{ matrix.toolchain }}" = "clang-19" ]; then
+            sudo apt-get install -y clang-19
+          fi
+      - name: Build examples from source and installed package
+        shell: bash
+        run: |
+          compiler=g++-14
+          flags=""
+          if [ "${{ matrix.toolchain }}" = "clang-19" ]; then
+            compiler=clang++-19
+            flags="--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14"
+          fi
+          cmake -S . -B example-build \
+            -DCMAKE_CXX_COMPILER="$compiler" -DCMAKE_CXX_FLAGS="$flags" \
+            -DTINYEVENT_BUILD_TESTS=OFF -DTINYEVENT_BUILD_EXAMPLES=ON \
+            -DTINYEVENT_INSTALL=ON -DTINYEVENT_WARNINGS_AS_ERRORS=ON
+          cmake --build example-build --parallel 2
+          cmake --install example-build --prefix "$PWD/example-prefix"
+          cmake -S example-prefix/share/doc/TinyEventLib/examples -B installed-examples \
+            -DCMAKE_CXX_COMPILER="$compiler" -DCMAKE_CXX_FLAGS="$flags" \
+            -DCMAKE_PREFIX_PATH="$PWD/example-prefix"
+          cmake --build installed-examples --parallel 2

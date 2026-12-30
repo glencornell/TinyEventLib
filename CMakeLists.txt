@@ -1,29 +1,142 @@
 cmake_minimum_required(VERSION 3.25)
-project(QtLite)
+project(TinyEventLib VERSION 2.0.0 LANGUAGES CXX)
 
-# Define custom build types
-set(CMAKE_CONFIGURATION_TYPES "Debug;Release;Profiling;Coverage;MemCheck" CACHE STRING "Build types" FORCE)
-
-# Ensure CMake respects custom build types
-if(NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE Debug CACHE STRING "Choose the type of build" FORCE)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "TinyEventLib currently supports Linux only.")
 endif()
 
-# Specify the C++ standard
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED True)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Create the custom target for all unit and integration tests
-enable_testing()
-add_custom_target(check
-    COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure --timeout 20s
-    COMMENT "Running all tests with output on failure and a timeout of 20 seconds"
-  )
+option(TINYEVENT_BUILD_TESTS "Build TinyEventLib's dependency-free tests" ${PROJECT_IS_TOP_LEVEL})
+option(TINYEVENT_WARNINGS_AS_ERRORS "Treat project warnings as errors" OFF)
+option(TINYEVENT_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(TINYEVENT_ENABLE_THREAD_SANITIZER "Enable ThreadSanitizer" OFF)
+if(TINYEVENT_ENABLE_SANITIZERS AND TINYEVENT_ENABLE_THREAD_SANITIZER)
+    message(FATAL_ERROR "ThreadSanitizer cannot be combined with ASan/UBSan in this build.")
+endif()
 
-# Create global compiler and linker options
-set(GLOBAL_COVERAGE_COMPILE_OPTIONS -O0 --coverage -fno-inline -fno-inline-small-functions -fno-default-inline -g)
-include(cmake/coverage.cmake)
+# Instrumented developer libraries are not distributable as ordinary packages.
+# Avoid exporting a static archive whose sanitizer runtime is missing downstream.
+set(_tinyevent_install_default ${PROJECT_IS_TOP_LEVEL})
+if(TINYEVENT_ENABLE_SANITIZERS OR TINYEVENT_ENABLE_THREAD_SANITIZER)
+    set(_tinyevent_install_default OFF)
+endif()
+option(TINYEVENT_INSTALL "Generate TinyEventLib installation rules" ${_tinyevent_install_default})
+unset(_tinyevent_install_default)
+if(TINYEVENT_INSTALL AND (TINYEVENT_ENABLE_SANITIZERS OR TINYEVENT_ENABLE_THREAD_SANITIZER))
+    message(FATAL_ERROR "Sanitizer builds are development-only; configure with TINYEVENT_INSTALL=OFF.")
+endif()
 
-add_subdirectory(src)
-add_subdirectory(examples)
-add_subdirectory(tests)
+include(GNUInstallDirs)
+find_package(Threads REQUIRED)
+include(cmake/CheckCxx23.cmake)
+include(cmake/Development.cmake)
+
+add_library(tinyevent
+    src/result.cpp
+    src/registration.cpp
+    src/submission_handle.cpp
+    src/event_loop.cpp
+    src/event_loop_thread.cpp
+    src/linux/unique_fd.cpp
+    src/linux/poll_backend.cpp
+    src/linux/epoll_backend.cpp
+    src/linux/signal_service.cpp
+)
+add_library(tinyevent::tinyevent ALIAS tinyevent)
+target_compile_features(tinyevent PUBLIC cxx_std_23)
+set_target_properties(tinyevent PROPERTIES
+    VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR}
+)
+# Install the supported surface explicitly, plus the implementation header
+# required by the public timer templates. Other backend/test internals stay
+# in the source tree and are not part of the installed interface.
+target_sources(tinyevent PUBLIC
+    FILE_SET api_headers TYPE HEADERS
+    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    FILES
+        include/tinyevent/event_loop.hpp
+        include/tinyevent/event_loop_thread.hpp
+        include/tinyevent/io_events.hpp
+        include/tinyevent/linux/signal_service.hpp
+        include/tinyevent/linux/unique_fd.hpp
+        include/tinyevent/registration.hpp
+        include/tinyevent/result.hpp
+        include/tinyevent/submission_handle.hpp
+        include/tinyevent/task.hpp
+        include/tinyevent/tv.hpp
+        include/tinyevent/detail/timer_clock.hpp
+)
+target_include_directories(tinyevent PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+target_link_libraries(tinyevent PUBLIC Threads::Threads)
+tinyevent_development_options(tinyevent)
+
+if(TINYEVENT_INSTALL)
+    include(CMakePackageConfigHelpers)
+    set(_tinyevent_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/TinyEventLib")
+    configure_package_config_file(
+        cmake/TinyEventLibConfig.cmake.in
+        "${CMAKE_CURRENT_BINARY_DIR}/TinyEventLibConfig.cmake"
+        INSTALL_DESTINATION "${_tinyevent_package_dir}"
+    )
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/TinyEventLibConfigVersion.cmake"
+        VERSION ${PROJECT_VERSION}
+        COMPATIBILITY SameMajorVersion
+    )
+    install(TARGETS tinyevent EXPORT TinyEventLibTargets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        FILE_SET api_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+    )
+    install(EXPORT TinyEventLibTargets
+        NAMESPACE tinyevent::
+        DESTINATION "${_tinyevent_package_dir}"
+    )
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/TinyEventLibConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/TinyEventLibConfigVersion.cmake"
+        DESTINATION "${_tinyevent_package_dir}"
+    )
+    install(FILES LICENSE README.md CONTRIBUTING.md AGENTS.md DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+    install(DIRECTORY docs/ DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs"
+        FILES_MATCHING PATTERN "*.md" PATTERN "*.txt")
+    install(FILES
+        examples/CMakeLists.txt examples/README.md
+        examples/quick_start.cpp examples/periodic_timer.cpp
+        examples/descriptor_watch.cpp examples/signal_shutdown.cpp
+        examples/worker_submission.cpp examples/echo_server.cpp
+        DESTINATION "${CMAKE_INSTALL_DOCDIR}/examples")
+    unset(_tinyevent_package_dir)
+endif()
+
+if(TINYEVENT_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests/runtime)
+endif()
+
+option(TINYEVENT_BUILD_BENCHMARKS "Build instrumented runtime benchmarks" OFF)
+if(TINYEVENT_BUILD_BENCHMARKS)
+    if(TINYEVENT_ENABLE_SANITIZERS OR TINYEVENT_ENABLE_THREAD_SANITIZER)
+        message(FATAL_ERROR "Allocation-counting benchmarks require an unsanitized build.")
+    endif()
+    add_executable(tinyevent_runtime_benchmark
+        benchmarks/runtime_benchmark.cpp
+        tests/support/allocation_probe.cpp
+    )
+    target_include_directories(tinyevent_runtime_benchmark PRIVATE tests/support)
+    target_compile_definitions(tinyevent_runtime_benchmark PRIVATE TINYEVENT_COUNT_ALLOCATIONS)
+    target_link_libraries(tinyevent_runtime_benchmark PRIVATE tinyevent::tinyevent)
+    tinyevent_development_options(tinyevent_runtime_benchmark)
+endif()
+
+option(TINYEVENT_BUILD_EXAMPLES "Build standalone runtime examples" OFF)
+if(TINYEVENT_BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()
