@@ -188,7 +188,7 @@ auto main() -> int {
     for (const auto backend : {backend_kind::poll, backend_kind::epoll}) {
 #ifdef TINYEVENT_BASELINE
         // Reproduce the pre-profile measurement against the parent commit.
-        suite({.backend = backend}, "pre-TV-12");
+        suite({.backend = backend}, "original-baseline");
 #else
         suite({.backend = backend}, "general");
         suite({.backend = backend, .profile = runtime_profile::bounded}, "bounded");

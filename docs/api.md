@@ -106,6 +106,19 @@ execute inline during registration. An ordinary owner-thread application
 can also call nonblocking `run_once()` to integrate a dispatch turn into
 an outer loop. Stop is terminal; create a new loop to restart.
 
+## Choose a usage pattern
+
+| Need | API and runnable example |
+| --- | --- |
+| Defer a callback to the owner | `post(task)`; [quick start](../examples/quick_start.cpp) |
+| Schedule recurring or one-shot work | `schedule_at`, `schedule_after`, `schedule_every`; [periodic timer](../examples/periodic_timer.cpp) |
+| Watch a nonblocking descriptor | `watch`, `update_watch`, `unwatch`; [descriptor watch](../examples/descriptor_watch.cpp) |
+| Stop on a process signal | `signal_service::create`, `subscribe`, `close`; [signal shutdown](../examples/signal_shutdown.cpp) |
+| Submit from another thread | `sender().post` / `request_stop`, optional `event_loop_thread`; [worker submission](../examples/worker_submission.cpp) |
+
+See the [examples guide](../examples/README.md) for build/run commands,
+expected output and resource lifetimes.
+
 ## Supported headers
 
 | Include under `tinyevent/` | Public types and operations |
@@ -170,7 +183,7 @@ types use standard C++ value and ownership types.
   or coordinate the blocked set. Keep the owner loop alive through
   explicit service close; stop/join workers and quiesce signal producers
   before restoring the original mask. Pending POSIX signals are not
-  silently discarded. See the exact [signal policy](contracts.md#coordinated-linux-signals-tv-09).
+  silently discarded. See the exact [signal policy](contracts.md#coordinated-linux-signals).
 - **Bounded mode:** choose capacities and register the fixed topology
   before first dispatch. No later new watch/timer/signal subscription is
   admitted. Existing interest updates, cancellation and terminal stop
@@ -182,6 +195,22 @@ types use standard C++ value and ownership types.
   allocations, mutex contention and scheduler jitter remain possible.
   General mode permits dynamic registrations.
 
+## Handling backpressure and stopping
+
+A full task queue returns `runtime_errc::capacity_exhausted`; decide in
+the producer whether to drop, retry or apply upstream backpressure. Do not
+spin or block the event owner waiting for capacity. Accepted work is not
+a completion acknowledgement. If work must drain, coordinate acknowledgements
+and quiesce producers before requesting terminal stop.
+
+Call `stop()` on the owner or `sender().request_stop()` from a producer.
+Check `run()` or worker `join()` for the terminal result. A returning
+callback may finish, but unclaimed work is discarded. For deterministic
+cleanup after a live watch, explicitly unwatch before closing its descriptor;
+after terminal stop all watches are detached. Close any signal service on
+its coordinating owner after workers have joined and before destroying its
+referenced loop. Create a fresh loop to restart.
+
 For precise failure semantics, ownership boundaries, stop/cancellation
 rules and operating profiles, read the complete
 [API contracts](contracts.md). Read the
@@ -189,4 +218,3 @@ rules and operating profiles, read the complete
 [performance report](performance.md) and
 [representative integration report](audio-io-integration.md) for evidence
 and caveats. This guide is not a replacement for those contracts.
-

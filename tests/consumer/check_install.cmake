@@ -65,8 +65,11 @@ else()
     endif()
 endif()
 if(NOT EXISTS "${prefix}/share/doc/TinyEventLib/LICENSE" OR
-   NOT EXISTS "${prefix}/share/doc/TinyEventLib/docs/api.md")
-    message(FATAL_ERROR "Missing installed license or API guide")
+   NOT EXISTS "${prefix}/share/doc/TinyEventLib/docs/api.md" OR
+   NOT EXISTS "${prefix}/share/doc/TinyEventLib/docs/architecture.md" OR
+   NOT EXISTS "${prefix}/share/doc/TinyEventLib/examples/README.md" OR
+   NOT EXISTS "${prefix}/share/doc/TinyEventLib/examples/CMakeLists.txt")
+    message(FATAL_ERROR "Missing installed license, documentation or examples")
 endif()
 if(EXISTS "${prefix}/bin" OR EXISTS "${prefix}/tests")
     message(FATAL_ERROR "Developer executables/tests must not be installed")
@@ -99,6 +102,15 @@ run("${CMAKE_COMMAND}" -S "${consumer_source}" -B "${root}/installed-consumer"
     "-DCMAKE_PREFIX_PATH=${prefix}")
 run("${CMAKE_COMMAND}" --build "${root}/installed-consumer" --config "${CONFIG}" --parallel 2)
 run("${CMAKE_CTEST_COMMAND}" --test-dir "${root}/installed-consumer"
+    -C "${CONFIG}" --output-on-failure)
+
+# Build the actual installed example sources using only the relocated package.
+run("${CMAKE_COMMAND}" -S "${prefix}/share/doc/TinyEventLib/examples" -B "${root}/installed-examples"
+    "-DCMAKE_CXX_COMPILER=${CXX}" "-DCMAKE_CXX_FLAGS=${CXX_FLAGS}"
+    "-DCMAKE_BUILD_TYPE=${CONFIG}" "-DCMAKE_PREFIX_PATH=${prefix}"
+    "-DTinyEventLib_DIR=${prefix}/lib/cmake/TinyEventLib" "-DBUILD_TESTING=ON")
+run("${CMAKE_COMMAND}" --build "${root}/installed-examples" --config "${CONFIG}" --parallel 2)
+run("${CMAKE_CTEST_COMMAND}" --test-dir "${root}/installed-examples"
     -C "${CONFIG}" --output-on-failure)
 
 # Repeat with a source-embedded consumer and no install/test/example options.

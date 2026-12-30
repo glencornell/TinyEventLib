@@ -104,10 +104,14 @@ if(TINYEVENT_INSTALL)
         "${CMAKE_CURRENT_BINARY_DIR}/TinyEventLibConfigVersion.cmake"
         DESTINATION "${_tinyevent_package_dir}"
     )
-    install(FILES LICENSE README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+    install(FILES LICENSE README.md CONTRIBUTING.md AGENTS.md DESTINATION "${CMAKE_INSTALL_DOCDIR}")
     install(DIRECTORY docs/ DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs"
         FILES_MATCHING PATTERN "*.md" PATTERN "*.txt")
-    install(FILES examples/quick_start.cpp examples/audio_io_pilot.cpp
+    install(FILES
+        examples/CMakeLists.txt examples/README.md
+        examples/quick_start.cpp examples/periodic_timer.cpp
+        examples/descriptor_watch.cpp examples/signal_shutdown.cpp
+        examples/worker_submission.cpp examples/audio_io_pilot.cpp
         DESTINATION "${CMAKE_INSTALL_DOCDIR}/examples")
     unset(_tinyevent_package_dir)
 endif()
@@ -134,28 +138,5 @@ endif()
 
 option(TINYEVENT_BUILD_EXAMPLES "Build standalone runtime examples" OFF)
 if(TINYEVENT_BUILD_EXAMPLES OR TINYEVENT_BUILD_TESTS)
-    add_executable(tinyevent_quick_start examples/quick_start.cpp)
-    target_link_libraries(tinyevent_quick_start PRIVATE tinyevent::tinyevent)
-    tinyevent_development_options(tinyevent_quick_start)
-    add_executable(tinyevent_audio_io_pilot examples/audio_io_pilot.cpp)
-    target_link_libraries(tinyevent_audio_io_pilot PRIVATE tinyevent::tinyevent)
-    target_include_directories(tinyevent_audio_io_pilot PRIVATE tests/support)
-    tinyevent_development_options(tinyevent_audio_io_pilot)
-    if(NOT TINYEVENT_ENABLE_SANITIZERS AND NOT TINYEVENT_ENABLE_THREAD_SANITIZER)
-        target_sources(tinyevent_audio_io_pilot PRIVATE tests/support/allocation_probe.cpp)
-        target_compile_definitions(tinyevent_audio_io_pilot PRIVATE TINYEVENT_COUNT_ALLOCATIONS)
-    endif()
-    if(TINYEVENT_BUILD_TESTS)
-        foreach(backend poll epoll)
-            add_test(NAME tinyevent_quick_start_${backend}
-                COMMAND tinyevent_quick_start ${backend})
-            set_tests_properties(tinyevent_quick_start_${backend} PROPERTIES TIMEOUT 20)
-            add_test(NAME tinyevent_audio_io_${backend}
-                COMMAND tinyevent_audio_io_pilot ${backend} 12)
-            add_test(NAME tinyevent_audio_io_${backend}_worker
-                COMMAND tinyevent_audio_io_pilot ${backend} 12 worker)
-            set_tests_properties(tinyevent_audio_io_${backend} tinyevent_audio_io_${backend}_worker
-                PROPERTIES TIMEOUT 20)
-        endforeach()
-    endif()
+    add_subdirectory(examples)
 endif()

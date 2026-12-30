@@ -1,4 +1,4 @@
-# TV-12: Allocation and latency measurements
+# Allocation and latency measurements
 
 ## Decision
 
@@ -11,7 +11,7 @@ address them.
 
 The current runtime reuses wait/signal buffers, reserves task queue nodes
 at startup, and offers a bounded, sealed-registration profile (see
-[contracts](contracts.md#bounded-steady-state-profile-tv-12)). Existing
+[contracts](contracts.md#bounded-steady-state-profile)). Existing
 `std::move_only_function` is retained. The bounded profile reserves
 worst-case wait buffers using configured capacity and allocates each
 callback/registration during setup, not after sealing. The task pool
@@ -190,11 +190,11 @@ from the measured path.
 - These synthetic measurements establish the instrumentation and validate
   the bounded allocation contract. They do not represent a loaded audio
   DSP or RTP workload. Agree numerical latency and jitter requirements
-  with the target consumer workload during TV-14 (#15), then measure there
+  for the target consumer workload and measure on the intended deployment
   before making release performance claims. No hard-real-time claim is
   made; no arbitrary latency threshold is imposed in CI.
 
-TV-14 follow-up: the [hardware-independent audio and I/O integration pilot](audio-io-integration.md)
+The [hardware-independent audio and I/O integration pilot](audio-io-integration.md)
 measures a 5 ms nominal periodic synthetic workload including native
 aggregate readiness and optional worker round trips. The results show
 zero counted C++ allocations in the measured bounded path but missed

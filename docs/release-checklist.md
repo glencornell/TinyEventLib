@@ -26,11 +26,11 @@ as evidence (do not infer approval from a prior green revision).
 - [ ] ASan/UBSan/LSan on both compilers, Clang TSan, no reported errors,
   with sanitizer error-halting enabled. Development-only instrumented
   builds do not produce a normal installed package.
-- [ ] Both examples build and run on poll and epoll; audio pilot also
+- [ ] All runnable examples build and run on poll and epoll; audio pilot also
   runs with the structured worker in each CI profile.
 - [ ] Library-only static/shared installations for both compilers:
   install, relocate, CMake `find_package(TinyEventLib 2 CONFIG REQUIRED)`,
-  exact-version smoke, consumer compile and run on both backends,
+  exact-version smoke, consumers and installed examples compile and run on both backends,
   explicit alias and canonical header checks, and source-embedded consumer.
   Shared Release conformance also passes; the static-only syscall-wrap
   fault-injection test is intentionally not part of shared builds.
@@ -38,6 +38,8 @@ as evidence (do not infer approval from a prior green revision).
   and required template support, no legacy frameworks or developer
   binaries; correct MIT notice/license, relocatable CMake config and
   transitive C++23/thread dependency.
+- [ ] Documentation links and example commands verified; review [architecture](architecture.md),
+  [contributor](../CONTRIBUTING.md) and [agent](../AGENTS.md) guides.
 - [ ] Review [API contracts](contracts.md), [API guide](api.md),
   [reliability](reliability.md), [performance](performance.md) and
   [audio/I/O integration](audio-io-integration.md); no known unresolved

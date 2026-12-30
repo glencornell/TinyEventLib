@@ -1,25 +1,25 @@
 # TinyEventLib
 
-Small, modern C++23 event runtime for Linux.
+A small C++23 event runtime for Linux. Embed it in descriptor-driven
+applications to coordinate nonblocking I/O, timers, tasks, signals and
+cooperative thread shutdown without adopting an application framework.
 
-TinyEventLib provides owner-thread dispatch, Linux poll/epoll readiness,
-monotonic timers, coordinated POSIX signals, bounded task submission and
-cooperative shutdown. An optional structured loop thread uses
-`std::jthread`/stop tokens. It is not an application, GUI or object
-framework.
+- One owner thread per event loop; selectable level-triggered poll or epoll.
+- Monotonic one-shot and periodic timers, scoped callback registrations.
+- Thread-safe task submission and optional structured loop threads.
+- Coordinated Linux signals, explicit descriptor ownership and typed errors.
+- An optional bounded profile for predictable library-owned storage; not a
+  hard real-time runtime.
 
-## Build and test
+## Quick start
 
-Requirements:
+Requires Linux, CMake 3.25+ and a C++23 compiler **and standard library**.
+CI targets GCC 14/libstdc++ 14 and Clang 19/libstdc++ 14. Configure probes
+`std::expected` (including monadic operations), `std::move_only_function`,
+`std::jthread`/stop tokens and `std::invoke_r`. There are no third-party
+runtime or test framework dependencies.
 
-- Linux; CMake 3.25 or newer.
-- C++23 compiler and standard library. Validated: GCC 14/libstdc++ 14 and
-  Clang 19/libstdc++ 14. Configure checks `std::expected` (including monadic
-  operations), `std::move_only_function`, `std::jthread`/stop tokens and
-  `std::invoke_r`. Other configurations are not claimed supported merely
-  because the probe passes.
-- No external runtime or test framework dependency beyond the C++/POSIX
-  toolchain.
+From a source checkout:
 
 ```sh
 cmake -S . -B build -DCMAKE_CXX_COMPILER=g++-14 \
@@ -29,82 +29,68 @@ ctest --test-dir build --output-on-failure
 ./build/tinyevent_quick_start epoll
 ```
 
-The standalone quick start and synthetic audio/I/O pilot are built when
-tests are enabled, or explicitly with `-DTINYEVENT_BUILD_EXAMPLES=ON`.
-Use `-DTINYEVENT_BUILD_TESTS=OFF` for a library-only build. Enable the
-informational benchmark with `-DTINYEVENT_BUILD_BENCHMARKS=ON` in a
-separate unsanitized build.
+Expect `Dispatched value: 42` and a successful exit. The
+[quick start source](examples/quick_start.cpp) demonstrates checked
+creation, a move-only task, a retained timer registration and terminal stop.
+Try the [runnable examples](examples/README.md) next.
 
-Use `-DTINYEVENT_ENABLE_SANITIZERS=ON` for ASan/UBSan or separately
-`-DTINYEVENT_ENABLE_THREAD_SANITIZER=ON` for TSan. Instrumented builds are
-for development, not installation; configure them with
-`-DTINYEVENT_INSTALL=OFF`. CI enables leak detection and halt-on-error.
-
-## Install and consume
+## Install and integrate
 
 ```sh
-cmake -S . -B release-build -DCMAKE_CXX_COMPILER=g++-14 \
+cmake -S . -B build-install -DCMAKE_CXX_COMPILER=g++-14 \
   -DCMAKE_BUILD_TYPE=Release -DTINYEVENT_BUILD_TESTS=OFF \
   -DTINYEVENT_INSTALL=ON
-cmake --build release-build --parallel
-cmake --install release-build --prefix "$HOME/.local/tinyevent"
+cmake --build build-install --parallel
+cmake --install build-install --prefix "$HOME/.local/tinyevent"
 ```
 
-The default is a static library. Use `-DBUILD_SHARED_LIBS=ON` in a
-separate build for a versioned shared library. The install exports a
-relocatable CMake package with the supported headers and documentation.
-In a consumer CMake project:
+In a separate application's CMakeLists.txt:
 
 ```cmake
-find_package(TinyEventLib 2 CONFIG REQUIRED)
+cmake_minimum_required(VERSION 3.25)
+project(MyApp LANGUAGES CXX)
+find_package(TinyEventLib CONFIG REQUIRED)
+add_executable(my_app main.cpp)
 target_link_libraries(my_app PRIVATE tinyevent::tinyevent)
 ```
 
-Configure the consumer with
-`-DCMAKE_PREFIX_PATH="$HOME/.local/tinyevent"`. The target carries
-C++23, includes and the Threads dependency; use a compatible
-compiler/standard library. Source embedding with `add_subdirectory`
-also exposes `tinyevent::tinyevent`, with tests/examples/benchmarks and
-install rules off by default.
+Copy an example source to `main.cpp`, then configure and build:
 
-## API and operating model
+```sh
+cmake -S . -B build -DCMAKE_CXX_COMPILER=g++-14 \
+  -DCMAKE_PREFIX_PATH="$HOME/.local/tinyevent"
+cmake --build build --parallel
+./build/my_app poll
+```
 
-The canonical namespace is `tinyevent`; explicitly include
-`<tinyevent/tv.hpp>` for the shorthand `tv`.
+Alternatively embed the source with `add_subdirectory(path/to/TinyEventLib)`
+and link the same target (omit `find_package`). The target exports C++23,
+include paths and the thread dependency. Static is the default; select
+`-DBUILD_SHARED_LIBS=ON` in a separate build for shared linkage. Use a
+compatible compiler and standard-library ABI.
 
-- Recoverable operations use checked `[[nodiscard]] std::expected` results.
-- The loop has one owner. Other threads use a copied submission handle,
-  not the loop itself. Stop is terminal and cooperative.
-- Descriptor ownership is explicit; borrowed fd registrations must be
-  synchronously detached before the fd is closed/replaced, or stop first.
-- Move-only callbacks and scoped registrations make lifetime explicit. Signal service mask coordination must
-  precede worker creation, with worker join before mask restoration.
-- General mode permits dynamic registration. Bounded mode seals the
-  topology at first dispatch; pre-register callbacks and choose capacities
-  before running. It reuses runtime-owned storage on supported paths.
-  This does not restrict user callback allocation/time or guarantee
-  hard real-time latency.
+The canonical namespace is `tinyevent`. Include
+`<tinyevent/tv.hpp>` explicitly for the optional `tv` alias.
+Top-level builds enable tests, which build examples; set
+`TINYEVENT_BUILD_EXAMPLES=ON` to build only examples and the library
+when tests are disabled. Embedded builds default to library-only.
 
-Start with the [API guide](docs/api.md), then read the detailed
-[API contracts](docs/contracts.md). The
-[quick start source](examples/quick_start.cpp) is a compiled example.
-The [audio/I/O pilot](docs/audio-io-integration.md) uses synthetic PCM
-blocks, native aggregate readiness and optional worker round trips; it
-does not demonstrate actual ALSA/RTP performance.
+## Documentation
 
-## Verification and release
+| Start here | Description |
+| --- | --- |
+| [User guide](docs/api.md) | API map, usage patterns, error handling, ownership and shutdown. |
+| [Examples](examples/README.md) | Build/run commands and learning objectives for each program. |
+| [API contracts](docs/contracts.md) | Precise thread, lifetime, cancellation, failure and capacity semantics. |
+| [Architecture](docs/architecture.md) | Components, dispatch flow, dependencies and design rationale. |
+| [Contributor guide](CONTRIBUTING.md) | Build and test workflow, coding standard and review expectations. |
+| [Agent guide](AGENTS.md) | Repository map and runtime invariants for coding agents. |
+| [Reliability](docs/reliability.md), [performance](docs/performance.md), [audio/I/O pilot](docs/audio-io-integration.md) | Verification evidence and limitations. |
+| [Release checklist](docs/release-checklist.md) | Packaging, validation and approval gates. |
 
-See the [coding standard](docs/coding-standard.md) for function syntax,
-API conventions and the opt-in Clang-Tidy style check.
-
-- [Reliability acceptance](docs/reliability.md)
-- [Performance evidence and limitations](docs/performance.md)
-- [Integration and downstream migration](docs/audio-io-integration.md)
-- [Release-candidate checklist](docs/release-checklist.md)
-- [Design plan](docs/TinyEventLib-2.0-Plan.md) and
-  [modernization tracker](https://github.com/glencornell/TinyEventLib/issues/1)
-
-No io_uring, general-purpose application framework or FreeRTOS port is included.
-FreeRTOS is a future feasibility consideration, not a supported platform.
+The runtime supports Linux only. No hard real-time latency, GUI/object
+framework, audio/network protocol implementation or io_uring backend is
+provided. FreeRTOS is a future feasibility consideration, not a supported
+platform.
 
 Licensed under the [MIT License](LICENSE).

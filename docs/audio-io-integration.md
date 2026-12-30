@@ -1,4 +1,4 @@
-# TV-14: Representative audio and I/O integration
+# Representative audio and I/O integration
 
 ## Decision and scope
 

@@ -36,8 +36,9 @@ internals.
 
 Cancellation is an explicit operation, not an exception. Once effective,
 cancellation prevents future invocation; an already executing callback cannot
-be interrupted forcibly. The registration ticket defines ownership, thread
-affinity, and destruction ordering. The loop ticket defines stop/queue policy.
+be interrupted forcibly. See [registration and cancellation](#registration-and-cancellation) for ownership,
+thread affinity and destruction ordering, and [event loop core](#event-loop-core)
+for stop/queue policy.
 
 ## API conventions
 
@@ -112,11 +113,10 @@ its callback is a fatal contract violation. Generation-equivalent monotonic
 identity protects against stale ready notifications and descriptor reuse.
 Cancelled registrations awaiting retirement occupy capacity until reclaimed.
 
-The registry is an internal foundation, not a public event loop; the next
-runtime ticket integrates it with readiness, timers, backend retirement,
-dispatch budgets, and fail-stop callback-error policy.
+The registry is internal to the runtime and integrates with readiness, timers,
+backend retirement, dispatch budgets and fail-stop callback-error policy.
 
-## Event loop core (TV-05)
+## Event loop core
 
 `event_loop::create(loop_config)` returns explicit unique ownership of a
 noncopyable, nonmovable loop. The creating thread is the owner. State queries,
@@ -168,7 +168,7 @@ storage is reserved at loop creation. Registration and ready-batch growth in
 general mode may allocate; see the bounded profile below.
 
 
-## Linux descriptor readiness (TV-06)
+## Linux descriptor readiness
 
 `event_loop::watch(borrowed_fd, io_events, io_callback)` returns a scoped
 registration, and `update_watch(registration, io_events)` changes its interests
@@ -218,7 +218,7 @@ their maximum capacity at startup. Both backends include a private eventfd
 wake source independent of user registration capacity.
 
 
-## Monotonic timers (TV-07)
+## Monotonic timers
 
 The owner-thread API exposes `schedule_at(steady_clock::time_point, task)`,
 `schedule_after(duration, task)` and `schedule_every(duration, task)`.
@@ -265,7 +265,7 @@ fake backend make scheduling tests deterministic. Real poll integration is
 also exercised with a one-shot deadline.
 
 
-## Persistent epoll backend (TV-08)
+## Persistent epoll backend
 
 Select `loop_config::backend = backend_kind::epoll`; poll remains the default
 reference backend. Each epoll instance owns its EPOLL_CLOEXEC descriptor with
@@ -292,7 +292,7 @@ retirement kernel error is observable and fails the loop rather than
 silently retaining a stale kernel subscription. As before, the application
 must not close a borrowed descriptor concurrently with the loop.
 
-## Coordinated Linux signals (TV-09)
+## Coordinated Linux signals
 
 Include `tinyevent/linux/signal_service.hpp`. Create exactly one
 `signal_service` on a ready event loop's owner thread, passing a nonempty
@@ -336,7 +336,7 @@ neither installs handlers nor attempts to consume another thread's
 thread-directed pending signals.
 
 
-## Cross-thread submission and wake-up (TV-10)
+## Cross-thread submission and wake-up
 
 `event_loop::sender()` returns a copyable `submission_handle`, backed by a
 weak reference to the shared submission state. A previously obtained handle
@@ -391,7 +391,7 @@ callable can itself allocate.
 CI includes a dedicated Clang ThreadSanitizer profile in addition to
 Debug, Release and ASan/UBSan for both compilers.
 
-## Structured loop threads (TV-11)
+## Structured loop threads
 
 Include `tinyevent/event_loop_thread.hpp`. The optional
 `event_loop_thread::start(config, initializer)` returns a
@@ -456,7 +456,7 @@ if (auto stopped = (*worker)->request_stop(); !stopped) {
 return (*worker)->join();
 ```
 
-## Bounded steady-state profile (TV-12)
+## Bounded steady-state profile
 
 Select `loop_config::profile = runtime_profile::bounded` with either
 `backend_kind::poll` or `backend_kind::epoll`. The default general profile

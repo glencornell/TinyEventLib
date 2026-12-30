@@ -1,4 +1,4 @@
-# TV-13: Runtime reliability and regression acceptance
+# Runtime reliability and regression acceptance
 
 The regression suite verifies runtime contracts using actual poll/epoll,
 controlled error injection, and injected monotonic time.
@@ -108,7 +108,7 @@ library-owned paths; kernel scheduling, callable construction/destruction
 and user callback code are outside the guarantee.
 
 No known release-blocking reliability defect remains after the verified
-regression gates, but consumer-specific integration/performance (TV-14),
-install/export and packaging (TV-15), and maintainer release approval
+regression gates, but consumer-specific integration/performance,
+install/export and packaging validation, and maintainer release approval
 remain required. FreeRTOS feasibility is deferred; io_uring remains out
 of scope.

@@ -5,7 +5,9 @@
 #include <tinyevent/linux/signal_service.hpp>
 #include <tinyevent/tv.hpp>
 
+#ifdef TINYEVENT_COUNT_ALLOCATIONS
 #include "allocation_probe.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -31,6 +33,14 @@
 #include <vector>
 
 namespace {
+#ifdef TINYEVENT_COUNT_ALLOCATIONS
+namespace probe = tv::test;
+#else
+namespace probe {
+inline constexpr bool allocation_probe_enabled = false;
+[[nodiscard]] auto allocation_count() noexcept -> std::size_t { return 0; }
+} // namespace probe
+#endif
 using namespace std::chrono_literals;
 using clock_type = tv::event_loop::clock_type;
 
@@ -417,11 +427,11 @@ auto run_pilot(tv::backend_kind backend, std::size_t target, bool with_worker) -
     }), "periodic audio clock");
     const auto registration_window = clock_type::now() - origin;
 
-    const auto allocation_start = tv::test::allocation_count();
+    const auto allocation_start = probe::allocation_count();
     const auto began = clock_type::now();
     const auto status = loop->run();
     const auto elapsed = clock_type::now() - began;
-    const auto allocations = tv::test::allocation_count() - allocation_start;
+    const auto allocations = probe::allocation_count() - allocation_start;
 
     // Explicit teardown, including error outcomes: quiesce the worker
     // before restoring the signal mask; stop releases all device watches.
@@ -442,7 +452,7 @@ auto run_pilot(tv::backend_kind backend, std::size_t target, bool with_worker) -
     check(!timed_out && (stop_signal == SIGINT || stop_signal == SIGTERM), "signal shutdown, not watchdog");
     check(completion_requested && produced == target && processed == target && sent == target &&
           completed == target && (!with_worker || acknowledged == target), "all blocks/acks completed");
-    if (tv::test::allocation_probe_enabled) {
+    if (probe::allocation_probe_enabled) {
         check(allocations == 0, "no C++ new requests during normal dispatch");
     }
 
@@ -453,7 +463,7 @@ auto run_pilot(tv::backend_kind backend, std::size_t target, bool with_worker) -
               << " elapsed_ms=" << std::chrono::duration<double, std::milli>(elapsed).count()
               << " phase_window_us=" << std::chrono::duration<double, std::micro>(registration_window).count()
               << " cpp_new=";
-    if (tv::test::allocation_probe_enabled) { std::cout << allocations; }
+    if (probe::allocation_probe_enabled) { std::cout << allocations; }
     else { std::cout << "not-instrumented"; }
     std::cout << '\n';
     report("timer_lateness", lateness, completed);
